@@ -35,6 +35,7 @@ import app.dippd.music.plugins.BuiltInPlugins
 import app.dippd.music.plugins.HostServices
 import app.dippd.music.plugins.PluginHost
 import app.dippd.music.sync.SyncService
+import app.dippd.music.updates.UpdateManager
 import app.dippd.rockbox.sdk.Artwork
 import app.dippd.rockbox.sdk.History
 import app.dippd.rockbox.sdk.ItemId
@@ -193,6 +194,10 @@ class AppContainer(val app: Application) {
     lateinit var sync: SyncService
         private set
 
+    val updates: UpdateManager by lazy {
+        UpdateManager(app, downloadClient, plugins, appScope, isPlaying = { pluginPlayer.isPlaying.value }, inForeground = { inForeground })
+    }
+
     @Volatile
     var playReporter: PlayReporter? = null
 
@@ -213,6 +218,8 @@ class AppContainer(val app: Application) {
     }
 
     val sharedText = MutableStateFlow<String?>(null)
+
+    val openUpdates = MutableStateFlow(false)
 
     @Volatile
     var inForeground = false

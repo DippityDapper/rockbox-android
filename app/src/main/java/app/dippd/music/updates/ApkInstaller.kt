@@ -1,0 +1,134 @@
+package app.dippd.music.updates
+
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.IntentCompat
+import androidx.core.content.pm.PackageInfoCompat
+import app.dippd.music.BuildConfig
+import app.dippd.music.MusicApp
+import app.dippd.music.data.Notifications
+import java.io.File
+import java.security.MessageDigest
+
+object ApkInstaller {
+    const val ACTION_RESULT = "app.dippd.music.updates.RESULT"
+    const val EXTRA_TARGET = "target"
+
+    fun canInstall(context: Context): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    fun install(context: Context, file: File, packageName: String) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(packageName)
+            setSize(file.length())
+            setInstallReason(PackageManager.INSTALL_REASON_USER)
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = installer.createSession(params)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, file.length()).use { out ->
+                    file.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val intent = Intent(context, InstallResultReceiver::class.java)
+                    .setAction(ACTION_RESULT)
+                    .setPackage(context.packageName)
+                    .putExtra(EXTRA_TARGET, packageName)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                session.commit(PendingIntent.getBroadcast(context, id, intent, flags).intentSender)
+            }
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(id) }
+            throw e
+        }
+    }
+
+    fun problemWith(context: Context, file: File, packageName: String): String? {
+        val pm = context.packageManager
+        val archive = archiveInfo(pm, file) ?: return "The download isn't an Android app."
+        if (archive.packageName != packageName) return "The download is a different app (${archive.packageName})."
+        val installed = runCatching { installedInfo(pm, packageName) }.getOrNull() ?: return "$packageName isn't installed any more."
+        if (PackageInfoCompat.getLongVersionCode(archive) <= PackageInfoCompat.getLongVersionCode(installed)) {
+            return "The download isn't newer than the version on this phone."
+        }
+        val newKeys = signers(archive, withHistory = true)
+        val oldKeys = signers(installed, withHistory = false)
+        if (newKeys != null && oldKeys != null && !newKeys.containsAll(oldKeys)) {
+            return "The download is signed with a different key than the copy on this phone, so Android won't install it over it."
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun archiveInfo(pm: PackageManager, file: File): PackageInfo? {
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        return if (Build.VERSION.SDK_INT >= 33) {
+            pm.getPackageArchiveInfo(file.path, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            pm.getPackageArchiveInfo(file.path, flags)
+        }
+    }
+
+    @SuppressLint("PackageManagerGetSignatures")
+    @Suppress("DEPRECATION")
+    private fun installedInfo(pm: PackageManager, packageName: String): PackageInfo {
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        return if (Build.VERSION.SDK_INT >= 33) {
+            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            pm.getPackageInfo(packageName, flags)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signers(info: PackageInfo, withHistory: Boolean): Set<String>? {
+        val signatures = if (Build.VERSION.SDK_INT >= 28) {
+            val signing = info.signingInfo ?: return null
+            val current = signing.apkContentsSigners.orEmpty().toList()
+            val history = if (withHistory && !signing.hasMultipleSigners()) signing.signingCertificateHistory.orEmpty().toList() else emptyList()
+            current + history
+        } else {
+            info.signatures.orEmpty().toList()
+        }
+        if (signatures.isEmpty()) return null
+        return signatures.map { sig -> MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
+    }
+}
+
+class InstallResultReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ApkInstaller.ACTION_RESULT) return
+        val target = intent.getStringExtra(ApkInstaller.EXTRA_TARGET) ?: return
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        val confirm = if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) else null
+        (context.applicationContext as MusicApp).container.updates.onInstallResult(target, sessionId, status, message, confirm)
+    }
+}
+
+class SelfUpdatedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val store = UpdateStore(context)
+        if (store.takeSelfUpdate() == null) return
+        store.setNeedsTap(context.packageName, false)
+        val waiting = store.anyNeedsTap()
+        if (waiting) Notifications.cancel(context, Notifications.ID_UPDATES_READY)
+        Notifications.showUpdate(
+            context,
+            Notifications.ID_SELF_UPDATED,
+            "${BuildConfig.APP_NAME} was updated",
+            "Now on version ${BuildConfig.VERSION_NAME}." + if (waiting) " Another update is ready: tap to finish it." else " Tap to open it.",
+            if (waiting) Notifications.openUpdates(context) else null,
+        )
+    }
+}

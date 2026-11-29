@@ -23,8 +23,8 @@ android {
         applicationId = "app.dippd.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
 
         val appName = providers.gradleProperty("appName").get()
         resValue("string", "app_name", appName)
@@ -33,6 +33,11 @@ android {
         buildConfigField("String", "APP_NAME", "\"$appName\"")
 
         buildConfigField("String", "APP_FOLDER", "\"${appName.replace(" ", "")}\"")
+
+        buildConfigField("String", "UPDATE_REPO", "\"${providers.gradleProperty("updateRepo").get()}\"")
+        buildConfigField("String", "UPDATE_API", "\"${providers.gradleProperty("updateApi").get()}\"")
+        buildConfigField("String", "UPDATE_ASSET", "\"^rockbox-[0-9]\"")
+        buildConfigField("boolean", "UPDATES_FROM_GITHUB", "true")
     }
 
     signingConfigs {
@@ -49,6 +54,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            buildConfigField("boolean", "UPDATES_FROM_GITHUB", "false")
             resValue("string", "app_name", providers.gradleProperty("appName").get() + " debug")
         }
         release {

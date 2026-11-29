@@ -81,6 +81,7 @@ import app.dippd.music.ui.plugins.SlotLists
 import app.dippd.music.ui.plugins.rememberContributions
 import app.dippd.music.ui.search.SearchScreen
 import app.dippd.music.ui.settings.AboutScreen
+import app.dippd.music.ui.settings.UpdatesScreen
 import app.dippd.music.ui.settings.EqualizerScreen
 import app.dippd.music.ui.settings.ListeningScreen
 import app.dippd.music.ui.settings.SettingsScreen
@@ -111,6 +112,7 @@ import kotlinx.serialization.json.JsonObject
 @Serializable object SyncRoute
 @Serializable object ListeningRoute
 @Serializable object AboutRoute
+@Serializable object UpdatesRoute
 @Serializable object PluginsRoute
 @Serializable object MoreRoute
 @Serializable data class PluginScreenRoute(val pluginId: String, val screen: String, val args: String = "{}")
@@ -161,6 +163,13 @@ private fun MainScreen(container: AppContainer) {
         }
     }
 
+    val openUpdates by container.openUpdates.collectAsStateWithLifecycle()
+    LaunchedEffect(openUpdates) {
+        if (openUpdates) {
+            container.openUpdates.value = false
+            nav.navigate(UpdatesRoute)
+        }
+    }
     val shared by container.sharedText.collectAsStateWithLifecycle()
     val ready by container.plugins.ready.collectAsStateWithLifecycle()
     LaunchedEffect(shared, ready) {
@@ -267,6 +276,7 @@ private fun MainScreen(container: AppContainer) {
                         onStats = { nav.navigate(StatsRoute) },
                         onSettings = { nav.navigate(SettingsRoute) },
                         onConnections = { nav.navigate(ConnectionsRoute) },
+                        onUpdates = { nav.navigate(UpdatesRoute) },
                     )
                 }
                 composable<SearchRoute> { SearchScreen() }
@@ -299,6 +309,7 @@ private fun MainScreen(container: AppContainer) {
                         onListening = { nav.navigate(ListeningRoute) },
                         onEqualizer = { nav.navigate(EqualizerRoute) },
                         onAbout = { nav.navigate(AboutRoute) },
+                        onUpdates = { nav.navigate(UpdatesRoute) },
                         onPluginSettings = { pluginId, page -> nav.navigate(PluginSettingsRoute(pluginId, page)) },
                     )
                 }
@@ -316,6 +327,7 @@ private fun MainScreen(container: AppContainer) {
                 }
                 composable<SyncRoute> { SyncScreen(onBack = { nav.popBackStack() }) }
                 composable<AboutRoute> { AboutScreen(onBack = { nav.popBackStack() }) }
+                composable<UpdatesRoute> { UpdatesScreen(onBack = { nav.popBackStack() }) }
                 composable<PluginsRoute> {
                     PluginsScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(PluginDetailsRoute(it)) })
                 }

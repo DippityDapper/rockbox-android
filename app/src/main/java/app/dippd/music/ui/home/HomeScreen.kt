@@ -44,6 +44,7 @@ import app.dippd.music.ui.common.play
 import app.dippd.music.ui.library.ShelfOfItems
 import app.dippd.music.ui.library.rememberAudioPermission
 import app.dippd.music.ui.plugins.PluginHomeSection
+import app.dippd.music.ui.settings.UpdatesAvailableCard
 import app.dippd.music.ui.plugins.SlotLists
 import app.dippd.music.ui.plugins.rememberContributions
 import app.dippd.rockbox.sdk.Artwork
@@ -85,7 +86,7 @@ private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onStats: () -> Unit, onSettings: () -> Unit, onConnections: () -> Unit) {
+fun HomeScreen(onStats: () -> Unit, onSettings: () -> Unit, onConnections: () -> Unit, onUpdates: () -> Unit) {
     val container = appContainer()
     val nav = LocalBrowseNav.current
     val scope = rememberCoroutineScope()
@@ -127,6 +128,7 @@ fun HomeScreen(onStats: () -> Unit, onSettings: () -> Unit, onConnections: () ->
                 if (connections.none { it.linkedTo == null } && !granted) {
                     item { Welcome(askAudio, onConnections) }
                 }
+                item(key = "updates") { UpdatesAvailableCard(onDetails = onUpdates) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {

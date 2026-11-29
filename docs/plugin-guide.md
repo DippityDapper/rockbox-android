@@ -55,6 +55,19 @@ Rockbox notices the install while it runs. Open **Settings → Plugins**, check 
 - `Plugin`, for one plugin, or
 - `PluginBundle`, whose `plugins()` returns several plugins from the same app. Quarry does this: each of its parts can be turned on and off on its own.
 
+**Updates (optional).** Two more pieces of metadata let Rockbox update your plugin from your GitHub releases:
+
+```xml
+<meta-data android:name="rockbox.update.github" android:value="you/your-plugin" />
+<meta-data android:name="rockbox.update.asset" android:value="^your-plugin-[0-9]" />
+```
+
+- `rockbox.update.github` is the repository, `owner/name`.
+- `rockbox.update.asset` is a regular expression for the APK's file name in a release.
+- Tag each release `v` plus your `versionName`, for example `v1.2.0`. Rockbox compares it with the installed version and ignores drafts and pre-releases.
+- Rockbox installs the download only if it's the same app, has a higher `versionCode` and is signed with the same key as the copy on the phone.
+- People choose under **Settings → Updates** whether your plugin updates on its own. Without this metadata the page says your plugin doesn't say where its updates come from.
+
 **The build:**
 
 - Depend on the SDK with `compileOnly`, never `implementation`. Rockbox provides the SDK classes at runtime.

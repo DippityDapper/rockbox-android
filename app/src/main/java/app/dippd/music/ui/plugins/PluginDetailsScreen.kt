@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.music.plugins.PluginEntry
 import app.dippd.music.plugins.PluginStatus
 import app.dippd.music.ui.common.appContainer
+import app.dippd.music.ui.settings.UpdateBlock
 import app.dippd.rockbox.sdk.Slot
 import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.rockbox.sdk.ui.LinkRow
@@ -50,6 +51,7 @@ fun PluginDetailsScreen(id: String, onBack: () -> Unit, onOpenSettings: (pluginI
     val entry = entries.firstOrNull { it.routeId == id }
     val settingsPages = rememberContributions().slots<Slot.SettingsPage>().filter { entry?.pluginId != null && it.first.pluginId == entry.pluginId }
     var trusting by remember { mutableStateOf(false) }
+    val updates by appContainer().updates.state.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text(entry?.name ?: "Plugin") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         if (entry == null) {
@@ -81,6 +83,11 @@ fun PluginDetailsScreen(id: String, onBack: () -> Unit, onOpenSettings: (pluginI
                     onChange = { host.setEnabled(entry, it) },
                     summary = if (entry.status == PluginStatus.ON) "Its features are in Rockbox now" else "Its features are hidden",
                 )
+            }
+
+            updates.item(entry.packageName)?.takeIf { !entry.builtIn }?.let { item ->
+                SettingsHeader("Updates")
+                UpdateBlock(item, updates)
             }
 
             if (settingsPages.isNotEmpty()) {

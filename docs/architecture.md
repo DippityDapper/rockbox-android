@@ -131,6 +131,17 @@ A task with a `Schedule` runs as periodic WorkManager work named `p:<plugin>:<ta
 
 Plugins run inside Rockbox's process. They have Rockbox's Android permissions and can reach anything Rockbox can, which is why the Trust step exists.
 
+## Updates
+
+`updates/` keeps Rockbox and every plugin app up to date from GitHub releases.
+
+- **Where updates come from.** Rockbox's own source is `BuildConfig.UPDATE_REPO` (the `updateRepo` Gradle property) with the asset pattern `^rockbox-[0-9]`. A plugin app names its own in the manifest metadata `rockbox.update.github` and `rockbox.update.asset`. Debug builds, and plugins signed with the same debug key, are never updated from GitHub.
+- **Checking.** `UpdateManager.check()` asks `GET /repos/{repo}/releases/latest` once per repository and compares the tag with each installed `versionName` (`Versions`). A newer version is remembered until it's installed. `UpdateWorker` runs once a day; **Check now** runs it by hand.
+- **Installing.** The APK is downloaded to `cache/updates/`, checked (same package, higher `versionCode`, same signing key) and handed to `PackageInstaller` with `USER_ACTION_NOT_REQUIRED`. `InstallResultReceiver` gets the outcome.
+- **Automatic updates.** Each app has its own switch, on by default. The daily run installs plugins first and Rockbox last, and only while Rockbox isn't on screen; Rockbox itself also waits until nothing is playing (otherwise it tries again an hour later).
+- **When Android wants a tap.** Android installs silently only when Rockbox updates itself or an app it installed, on Android 12 and newer. Otherwise Android asks. In the foreground Rockbox opens the prompt right away. In a background run it drops that attempt and posts one "Update ready to install" notification that opens **Settings → Updates**; the app then shows on Home as needing you.
+- **After a self-update.** `SelfUpdatedReceiver` (`MY_PACKAGE_REPLACED`) posts "Rockbox was updated".
+
 ## Storage
 
 | What | Where |
@@ -142,6 +153,7 @@ Plugins run inside Rockbox's process. They have Rockbox's Android permissions an
 | Plugin files | `files/plugins/<id>/` and `cache/plugins/<id>/` |
 | Room database | `music.db` (v2): plays, downloads, keep rules, local playlists and likes, pending play deliveries |
 | Queue | `files/queue.json` |
+| Updates | `shared_prefs/updates.xml` (switches, versions found, last check) and `cache/updates/` while downloading |
 
 ## Upgrading from the old app
 

@@ -1,6 +1,6 @@
 # Installing Rockbox
 
-Rockbox isn't in an app store. You install it from this project's GitHub releases, and an app called Obtainium can keep it up to date for you.
+Rockbox isn't in an app store. You install it once from this project's GitHub releases; after that it keeps itself and its plugins up to date (version 0.1.4 and newer).
 
 ## What to install
 
@@ -13,21 +13,33 @@ Each release has two files:
 
 Both are signed with the same key, so Rockbox trusts the Quarry plugin on its own.
 
-## Easiest: Obtainium (gets updates too)
-
-1. Install [Obtainium](https://github.com/ImranR98/Obtainium/releases) on your phone.
-2. In Obtainium, tap **Add app** and paste `https://github.com/DippityDapper/rockbox-android`.
-3. In **APK filter**, type `^rockbox-[0-9]` and tap **Add**. That's Rockbox.
-4. Tap **Add app** again with the same link, this time with the APK filter `^rockbox-quarry`. That's the Quarry plugin.
-5. Install both. Obtainium shows when there's an update and installs it over the old one, keeping your music and settings.
-
-## By hand
+## Installing
 
 1. On your phone, open the [latest release](https://github.com/DippityDapper/rockbox-android/releases/latest) and download both APK files.
 2. Open `rockbox-….apk`. Android asks you to allow installing apps from your browser or Files app; allow it and tap **Install**. If Play Protect warns about an unknown app, tap **Install anyway**.
 3. Do the same for `rockbox-quarry-….apk`.
 
-To update by hand, install the newer files over the old ones.
+## Updates
+
+Rockbox checks GitHub for a new release once a day. **Settings → Updates** lists Rockbox and each plugin app:
+
+- **Update automatically** is on for each of them unless you turn it off. New versions then install on their own while you aren't using Rockbox, and Rockbox itself waits until nothing is playing.
+- With it off, Home and Settings → Updates say **Update available**, with an **Update** button. A plugin's page under Settings → Plugins has the same button and switch.
+- **Check now** looks for a new release right away.
+
+What Android asks of you:
+
+- **Once:** the first time Rockbox installs an update, Android asks you to let Rockbox install apps ("Allow from this source"). Until then updates are found but not installed.
+- **Once per plugin installed some other way:** Android only installs updates without asking when the app doing it installed the app in the first place. A plugin you installed from your browser asks once; after Rockbox has updated it, later updates are quiet.
+- **Every update on Android 11 and older:** these versions of Android always ask. Rockbox shows a notification; tap it to finish.
+
+When Rockbox updates itself it closes, and a notification says it was updated.
+
+Versions before 0.1.4 can't update themselves: install 0.1.4 or newer by hand once.
+
+## Obtainium (optional)
+
+[Obtainium](https://github.com/ImranR98/Obtainium) can also install and update Rockbox: **Add app** with `https://github.com/DippityDapper/rockbox-android` and the APK filter `^rockbox-[0-9]`, then again with `^rockbox-quarry`. You don't need it any more; if you keep it, turn off **Update automatically** in Rockbox or remove the apps from Obtainium, so that only one of them updates Rockbox.
 
 ## Signing in
 

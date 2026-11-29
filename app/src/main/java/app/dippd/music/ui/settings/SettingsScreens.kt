@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,7 @@ fun SettingsScreen(
     onListening: () -> Unit,
     onEqualizer: () -> Unit,
     onAbout: () -> Unit,
+    onUpdates: () -> Unit,
     onPluginSettings: (String, String) -> Unit,
 ) {
     val container = appContainer()
@@ -63,6 +65,7 @@ fun SettingsScreen(
     val active by container.connections.active.collectAsStateWithLifecycle()
     val connections by container.connections.all.collectAsStateWithLifecycle()
     val pages = rememberContributions().slots<Slot.SettingsPage>()
+    val updates by container.updates.state.collectAsStateWithLifecycle()
     fun set(transform: Prefs.() -> Prefs) = scope.launch { container.prefs.update { it.transform() } }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Settings") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
@@ -129,6 +132,7 @@ fun SettingsScreen(
             SwitchRow("Offline mode", prefs.offlineMode, { v -> set { copy(offlineMode = v) } }, "Only show and play what's on this phone")
 
             SettingsHeader("About")
+            LinkRow("Updates", updatesSummary(updates), Icons.Default.SystemUpdate, onUpdates)
             LinkRow("${BuildConfig.APP_NAME} ${BuildConfig.VERSION_NAME}", "Free and open source (GNU GPL v3)", Icons.Default.Info, onAbout)
         }
     }

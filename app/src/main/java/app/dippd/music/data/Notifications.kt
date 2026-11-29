@@ -16,6 +16,7 @@ import app.dippd.music.R
 
 object Notifications {
     private const val DOWNLOADS = "downloads"
+    private const val UPDATES = "updates"
 
     fun canNotify(context: Context): Boolean =
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
@@ -68,8 +69,41 @@ object Notifications {
 
     fun pluginNotificationId(pluginId: String, key: String): Int = "$pluginId/$key".hashCode()
 
+    @android.annotation.SuppressLint("MissingPermission")
+    fun showUpdate(context: Context, id: Int, title: String, text: String, action: PendingIntent?) {
+        if (!canNotify(context)) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(UPDATES) == null) {
+            manager.createNotificationChannel(NotificationChannel(UPDATES, "Updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "When an update needs you to finish it, or has been installed"
+            })
+        }
+        val open = action ?: PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val notification = NotificationCompat.Builder(context, UPDATES)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(id, notification)
+    }
+
+    fun updateId(packageName: String): Int = "update/$packageName".hashCode()
+
+    const val EXTRA_OPEN_UPDATES = "open_updates"
+
+    fun openUpdates(context: Context): PendingIntent = PendingIntent.getActivity(
+        context,
+        ID_UPDATES_READY,
+        Intent(context, MainActivity::class.java).putExtra(EXTRA_OPEN_UPDATES, true),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     fun cancel(context: Context, id: Int) = NotificationManagerCompat.from(context).cancel(id)
 
     const val ID_PHONE_DOWNLOADS = 1001
     const val ID_SERVER_DOWNLOAD = 1002
+    const val ID_SELF_UPDATED = 1003
+    const val ID_UPDATES_READY = 1004
 }

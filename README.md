@@ -37,11 +37,11 @@ A plugin is a separate app. Anyone can write one and share it, with nothing to m
 - Fixes inbox for tags, smart playlists, server admin.
 - Each phone picks its own sources (for search and recommendations) and features under **Settings → Quarry → On this phone**. Admins set what the server allows for everyone.
 
-**Private by design.** Rockbox talks only to the servers you add. Plugins say whether they contact outside services, and you decide whether to trust each one. Passwords are used once to sign in and are never stored.
+**Private by design.** Rockbox talks only to the servers you add, and to GitHub once a day to look for its own updates. Plugins say whether they contact outside services, and you decide whether to trust each one. Passwords are used once to sign in and are never stored.
 
 ## Install
 
-Download the APKs from the [latest release](https://github.com/DippityDapper/rockbox-android/releases/latest), or let [Obtainium](https://github.com/ImranR98/Obtainium) install and update them. Step by step: [docs/install.md](docs/install.md).
+Download the APKs from the [latest release](https://github.com/DippityDapper/rockbox-android/releases/latest) and install them once. From 0.1.4 on, Rockbox updates itself and its plugins (**Settings → Updates**). Step by step: [docs/install.md](docs/install.md).
 
 ## For plugin authors
 

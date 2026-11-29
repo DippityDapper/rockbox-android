@@ -75,6 +75,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShare(intent: Intent?) {
+        if (intent?.getBooleanExtra(app.dippd.music.data.Notifications.EXTRA_OPEN_UPDATES, false) == true) {
+            container.openUpdates.value = true
+            return
+        }
         if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
             container.player.playFromSearch(intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty())
             return

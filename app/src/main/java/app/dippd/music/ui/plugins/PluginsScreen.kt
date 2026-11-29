@@ -53,6 +53,7 @@ fun PluginsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val host = appContainer().plugins
     val entries by host.entries.collectAsStateWithLifecycle()
     val safeMode by host.safeMode.collectAsStateWithLifecycle()
+    val updates by appContainer().updates.state.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("Plugins") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
@@ -82,7 +83,10 @@ fun PluginsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                     )
                 }
             }
-            items(installed, key = { it.routeId }) { entry -> PluginRow(entry) { onOpen(entry.routeId) } }
+            items(installed, key = { it.routeId }) { entry ->
+                val update = updates.item(entry.packageName)?.latest?.takeIf { updates.item(entry.packageName)?.canUpdate == true }
+                PluginRow(entry, update?.let { "Update available: ${it.version}" }) { onOpen(entry.routeId) }
+            }
             if (builtIn.isNotEmpty()) {
                 item { SectionTitle("Built in") }
                 items(builtIn, key = { it.routeId }) { entry -> PluginRow(entry) { onOpen(entry.routeId) } }
@@ -98,9 +102,9 @@ fun PluginsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
 }
 
 @Composable
-private fun PluginRow(entry: PluginEntry, onClick: () -> Unit) {
+private fun PluginRow(entry: PluginEntry, update: String? = null, onClick: () -> Unit) {
     val version = entry.version.takeIf { it.isNotBlank() }?.let { "Version $it" }
-    val line = listOfNotNull(version, entry.statusText).joinToString(" · ")
+    val line = listOfNotNull(version, entry.statusText, update).joinToString(" · ")
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
         leadingContent = { Icon(if (entry.builtIn) Icons.Default.Inventory2 else Icons.Default.Extension, null) },

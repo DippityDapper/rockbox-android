@@ -11,6 +11,8 @@
         <meta-data android:name="rockbox.entry" android:value="app.dippd.rockbox.quarry.QuarryBundle" />
         <meta-data android:name="rockbox.sdk.major" android:value="${rockboxSdkMajor}" />
         <meta-data android:name="rockbox.sdk.minor" android:value="${rockboxSdkMinor}" />
+        <meta-data android:name="rockbox.update.github" android:value="${updateRepo}" />
+        <meta-data android:name="rockbox.update.asset" android:value="^rockbox-quarry-[0-9]" />
 
         <activity
             android:name=".OpenInRockbox"

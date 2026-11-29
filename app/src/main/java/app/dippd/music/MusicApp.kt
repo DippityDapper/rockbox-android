@@ -5,6 +5,7 @@ import app.dippd.music.data.migration.LegacyData
 import app.dippd.music.offline.KeepRules
 import app.dippd.music.plugins.CrashGuard
 import app.dippd.music.plugins.PluginStore
+import app.dippd.music.updates.UpdateWorker
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -32,6 +33,8 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
             container.network.check()
             KeepRules.schedule(this@MusicApp, container.prefs.current.downloadOnWifiOnly)
             container.sync.schedule()
+            container.updates.refresh()
+            UpdateWorker.schedule(this@MusicApp)
             container.offline.start()
             container.playReporter?.flushPending()
             val rules = container.db.keepRules().everything()

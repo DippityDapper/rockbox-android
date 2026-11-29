@@ -137,6 +137,10 @@ class UpdateManager(
     }
 
     suspend fun check(): Boolean = checkLock.withLock {
+        if (targets().none { it.source != null && it.blocked == null }) {
+            refresh()
+            return true
+        }
         _state.update { it.copy(checking = true) }
         var problem: String? = null
         try {

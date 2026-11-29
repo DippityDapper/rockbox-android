@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -50,6 +51,7 @@ import app.dippd.music.updates.UpdatesState
 import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.rockbox.sdk.ui.SettingsHeader
 import app.dippd.rockbox.sdk.ui.SwitchRow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,7 +69,7 @@ fun UpdatesScreen(onBack: () -> Unit) {
 
     Scaffold(topBar = { TopAppBar(title = { Text("Updates") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
-            if (!state.canInstall) InstallPermissionCard()
+            if (!state.canInstall && state.items.any { it.checkable }) InstallPermissionCard()
             val ready = state.available.filter { !it.busy }
             if (ready.size > 1) {
                 FilledTonalButton(onClick = { start(ready) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -84,6 +86,10 @@ fun UpdatesScreen(onBack: () -> Unit) {
             if (plugins.isEmpty()) Note("No plugin apps are installed. Built-in plugins update together with ${BuildConfig.APP_NAME}.")
             plugins.forEach { UpdateBlock(it, state) }
 
+            if (state.items.none { it.checkable }) {
+                Note("Nothing here is updated from GitHub, so ${BuildConfig.APP_NAME} doesn't check for updates on this phone.")
+                return@Column
+            }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -94,8 +100,8 @@ fun UpdatesScreen(onBack: () -> Unit) {
                 }
                 if (state.checking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             }
-            val checked = if (state.lastChecked > 0) "Last checked ${DateUtils.getRelativeTimeSpanString(state.lastChecked)}." else "Not checked yet."
-            Note(checked)
+            val now = rememberNow()
+            Note(if (state.lastChecked > 0) "Last checked ${ago(state.lastChecked, now)}." else "Not checked yet.")
             state.error?.let { Note("The last check didn't finish: $it", error = true) }
             Note(
                 "${BuildConfig.APP_NAME} checks GitHub for new versions once a day. Updates turned on to install automatically are put in " +
@@ -254,14 +260,32 @@ private fun Note(text: String, error: Boolean = false) {
     )
 }
 
-fun updatesSummary(state: UpdatesState): String {
+fun updatesSummary(state: UpdatesState, now: Long): String {
     val available = state.available
     return when {
         available.isNotEmpty() -> "Update available: " + available.joinToString { "${it.name} ${it.latest?.version.orEmpty()}" }
-        state.lastChecked > 0 -> "Up to date · checked ${DateUtils.getRelativeTimeSpanString(state.lastChecked)}"
+        state.items.isNotEmpty() && state.items.none { it.checkable } -> "Development build: updated from Android Studio"
+        state.lastChecked > 0 -> "Up to date · checked ${ago(state.lastChecked, now)}"
         else -> "Check for new versions of ${BuildConfig.APP_NAME} and its plugins"
     }
 }
+
+@Composable
+fun rememberNow(): Long {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(TICK_MS)
+            value = System.currentTimeMillis()
+        }
+    }
+    return now
+}
+
+internal fun ago(time: Long, now: Long): String =
+    if (now - time < DateUtils.MINUTE_IN_MILLIS) "just now"
+    else DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS).toString()
+
+private const val TICK_MS = 20_000L
 
 private fun statusText(item: UpdateItem, state: UpdatesState): String {
     val latest = item.latest?.version

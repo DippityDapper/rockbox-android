@@ -462,7 +462,9 @@ class QuarryDiscoveryPlugin : Plugin {
         val connection by core.connection.collectAsStateWithLifecycle()
         val discovery = core.rememberEnabled(PhoneFeature.DISCOVERY)
         if (connection == null || !discovery) return
-        val off by core.phone.sourcesOff.collectAsStateWithLifecycle()
+        val sourcesOff by core.phone.sourcesOff.collectAsStateWithLifecycle()
+        val chipsOff by core.phone.chipsOff.collectAsStateWithLifecycle()
+        val off = sourcesOff + chipsOff
         var data by remember { mutableStateOf<DiscoveryData?>(null) }
         var recommended by remember { mutableStateOf<List<SearchResultOut>?>(null) }
         LaunchedEffect(connection?.id, off) {

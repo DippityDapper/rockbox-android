@@ -132,7 +132,7 @@ fun SettingsScreen(
             SwitchRow("Offline mode", prefs.offlineMode, { v -> set { copy(offlineMode = v) } }, "Only show and play what's on this phone")
 
             SettingsHeader("About")
-            LinkRow("Updates", updatesSummary(updates), Icons.Default.SystemUpdate, onUpdates)
+            LinkRow("Updates", updatesSummary(updates, rememberNow()), Icons.Default.SystemUpdate, onUpdates)
             LinkRow("${BuildConfig.APP_NAME} ${BuildConfig.VERSION_NAME}", "Free and open source (GNU GPL v3)", Icons.Default.Info, onAbout)
         }
     }

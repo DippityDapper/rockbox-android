@@ -35,6 +35,9 @@ class PhoneSettings(private val settings: PluginSettings) {
     private val _sourcesOff = MutableStateFlow(readSourcesOff())
     val sourcesOff: StateFlow<Set<String>> = _sourcesOff.asStateFlow()
 
+    private val _chipsOff = MutableStateFlow(parse(settings.string(CHIPS_OFF)))
+    val chipsOff: StateFlow<Set<String>> = _chipsOff.asStateFlow()
+
     fun isOn(feature: PhoneFeature): Boolean = feature !in _off.value
 
     fun set(feature: PhoneFeature, on: Boolean) {
@@ -50,6 +53,14 @@ class PhoneSettings(private val settings: PluginSettings) {
         _sourcesOff.value = next
     }
 
+    fun discoveryUses(id: String): Boolean = id !in _sourcesOff.value && id !in _chipsOff.value
+
+    fun setChip(id: String, on: Boolean) {
+        val next = if (on) _chipsOff.value - id else _chipsOff.value + id
+        settings.putString(CHIPS_OFF, next.sorted().joinToString(","))
+        _chipsOff.value = next
+    }
+
     private fun readOff(): Set<PhoneFeature> = PhoneFeature.entries.filter { !settings.boolean(it.key, default = true) }.toSet()
 
     private fun readSourcesOff(): Set<String> {
@@ -62,6 +73,7 @@ class PhoneSettings(private val settings: PluginSettings) {
 
     companion object {
         const val SOURCES_OFF = "phone.sources.off"
+        const val CHIPS_OFF = "phone.discovery.chips.off"
         val LEGACY_SOURCE_KEYS = listOf("phone.search.off", "discovery.off")
 
         private fun parse(value: String?): Set<String> = value.orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()

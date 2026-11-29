@@ -192,14 +192,14 @@ class QuarryCore(val ctx: PluginContext) {
     }
 
     suspend fun discoverySourcesFor(kind: String): List<String>? {
-        val off = phone.sourcesOff.value
+        val off = phone.sourcesOff.value + phone.chipsOff.value
         val known = loadDiscoverySources() ?: if (off.isEmpty()) return null else throw IOException("Couldn't load the discovery sources")
         return known.filter { kind in it.discovers && it.id !in off }.map { it.id }
     }
 
     @Suppress("UNCHECKED_CAST")
     suspend fun <T : Any> cachedDiscovery(key: String, load: suspend () -> T): T {
-        val full = "${connection.value?.id}:${phone.sourcesOff.value.sorted()}:$key"
+        val full = "${connection.value?.id}:${phone.sourcesOff.value.sorted()}:${phone.chipsOff.value.sorted()}:$key"
         discoveryCache[full]?.let { (at, value) -> if (System.currentTimeMillis() - at < DISCOVERY_TTL_MS) return value as T }
         val value = load()
         discoveryCache[full] = System.currentTimeMillis() to value
@@ -221,7 +221,7 @@ class QuarryCore(val ctx: PluginContext) {
         return musicApi.discoverMix(DiscoverMixIn(listOf(DiscoverSeed(artist, title)), sources = sources)).results.onThisPhone()
     }
 
-    fun List<SearchResultOut>.onThisPhone(): List<SearchResultOut> = filter { phone.usesSource(it.source) }
+    fun List<SearchResultOut>.onThisPhone(): List<SearchResultOut> = filter { phone.discoveryUses(it.source) }
 
     fun preview(result: SearchResultOut) {
         ctx.player.playStream(

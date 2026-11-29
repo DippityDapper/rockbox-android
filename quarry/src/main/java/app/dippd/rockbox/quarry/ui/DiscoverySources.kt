@@ -18,17 +18,19 @@ import app.dippd.rockbox.quarry.QuarryCore
 fun DiscoverySourceChips(core: QuarryCore, kinds: Set<String>, modifier: Modifier = Modifier) {
     val sources by core.discoverySources.collectAsStateWithLifecycle()
     val off by core.phone.sourcesOff.collectAsStateWithLifecycle()
+    val chipsOff by core.phone.chipsOff.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { core.loadDiscoverySources() }
-    val list = sources.orEmpty().filter { s -> s.discovers.any { it in kinds } }
+    val list = sources.orEmpty().filter { s -> s.id !in off && s.discovers.any { it in kinds } }
     if (list.size < 2) return
+    val onCount = list.count { it.id !in chipsOff }
     LazyRow(
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(list, key = { it.id }) { s ->
-            val on = s.id !in off
-            FilterChip(selected = on, onClick = { core.phone.setSource(s.id, !on) }, label = { Text(s.name) })
+            val on = s.id !in chipsOff
+            FilterChip(selected = on, onClick = { if (!on || onCount > 1) core.phone.setChip(s.id, !on) }, label = { Text(s.name) })
         }
     }
 }

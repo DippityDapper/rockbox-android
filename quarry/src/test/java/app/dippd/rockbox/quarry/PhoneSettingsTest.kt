@@ -105,4 +105,21 @@ class PhoneSettingsTest {
         assertEquals(listOf("Recommended and similar songs"), phoneSources(null, discovery.drop(1)).map { it.summary })
         assertTrue(phoneSources(null, null).isEmpty())
     }
+
+    @Test
+    fun chipsNarrowDiscoveryButNeverBringBackASourceTurnedOff() {
+        val store = MemorySettings()
+        val phone = PhoneSettings(store)
+        phone.setSource("soundcloud", false)
+        phone.setChip("youtube", false)
+        assertFalse(phone.discoveryUses("soundcloud"))
+        assertFalse(phone.discoveryUses("youtube"))
+        assertTrue(phone.discoveryUses("youtube_music"))
+        assertTrue(phone.usesSource("youtube"))
+        phone.setChip("soundcloud", true)
+        assertFalse(phone.discoveryUses("soundcloud"))
+        val again = PhoneSettings(store)
+        assertEquals(setOf("youtube"), again.chipsOff.value)
+        assertEquals(setOf("soundcloud"), again.sourcesOff.value)
+    }
 }

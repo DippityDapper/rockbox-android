@@ -132,7 +132,7 @@ fun SmartPlaylistScreen(onBack: () -> Unit) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Picker("Order", listOf("random" to "Random", "playcount" to "Most played", "dateadded" to "Newest added", "rating" to "Highest rated", "year" to "Year", "title" to "Title"), sort) { sort = it }
-                OutlinedTextField(value = limit, onValueChange = { limit = it.filter(Char::isDigit).take(4) }, singleLine = true,
+                OutlinedTextField(value = limit, onValueChange = { limit = it.filter({ it.isDigit() }).take(4) }, singleLine = true,
                     label = { Text("At most") }, modifier = Modifier.weight(1f))
             }
             Button(

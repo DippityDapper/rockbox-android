@@ -155,7 +155,7 @@ fun SearchScreen(onDownload: (DownloadTarget) -> Unit, onBack: (() -> Unit)? = n
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Search online") }, navigationIcon = { onBack?.let { app.dippd.rockbox.sdk.ui.BackButton(it) } })
         OutlinedTextField(
-            value = ui.query, onValueChange = vm::setQuery,
+            value = ui.query, onValueChange = { vm.setQuery(it) },
             placeholder = { Text("Song, artist, or paste a link") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             singleLine = true,
@@ -194,7 +194,7 @@ fun SearchScreen(onDownload: (DownloadTarget) -> Unit, onBack: (() -> Unit)? = n
                 "Search ${ui.providers.joinToString { it.name }.ifEmpty { "online" }}, or paste a link.\nYou can also share a link to this app from apps like YouTube or SoundCloud.",
             )
             results is LoadState.Loading -> LoadingBox()
-            results is LoadState.Error -> ErrorBox(results.message, onRetry = vm::search)
+            results is LoadState.Error -> ErrorBox(results.message, onRetry = { vm.search() })
             results is LoadState.Ready -> LazyColumn(Modifier.fillMaxSize()) {
                 results.data.errors.forEach { (source, error) ->
                     item(key = "err-$source") {
@@ -215,7 +215,7 @@ fun SearchScreen(onDownload: (DownloadTarget) -> Unit, onBack: (() -> Unit)? = n
 private fun ResolvedLink(state: LoadState<ResolveOut>, vm: SearchViewModel, onDownload: (DownloadTarget) -> Unit) {
     when (state) {
         LoadState.Loading -> LoadingBox()
-        is LoadState.Error -> ErrorBox(state.message, onRetry = vm::search)
+        is LoadState.Error -> ErrorBox(state.message, onRetry = { vm.search() })
         is LoadState.Ready -> {
             val r = state.data
             LazyColumn(Modifier.fillMaxSize()) {

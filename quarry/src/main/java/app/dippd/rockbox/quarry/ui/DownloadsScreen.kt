@@ -98,9 +98,9 @@ class DownloadsViewModel(private val container: QuarryCore) : ViewModel() {
     private suspend fun resync() {
         val active = apiCall { container.musicApi.downloads(status = "active", limit = 200) }.getOrNull() ?: return
         val activeIds = active.items.map { it.id }.toSet()
-        active.items.forEach(::upsert)
+        active.items.forEach { upsert(it) }
         _ui.value.jobs.filter { it.isActive && it.id !in activeIds }.forEach { stale ->
-            apiCall { container.musicApi.download(stale.id) }.onSuccess(::upsert)
+            apiCall { container.musicApi.download(stale.id) }.onSuccess { upsert(it) }
         }
     }
 
@@ -132,11 +132,11 @@ class DownloadsViewModel(private val container: QuarryCore) : ViewModel() {
     }
 
     fun cancel(job: JobOut) = viewModelScope.launch {
-        apiCall { container.musicApi.cancelDownload(job.id) }.onSuccess(::upsert).onFailure { messages.show(it.message ?: "Failed") }
+        apiCall { container.musicApi.cancelDownload(job.id) }.onSuccess { upsert(it) }.onFailure { messages.show(it.message ?: "Failed") }
     }
 
     fun retry(job: JobOut) = viewModelScope.launch {
-        apiCall { container.musicApi.retryDownload(job.id) }.onSuccess(::upsert).onFailure { messages.show(it.message ?: "Failed") }
+        apiCall { container.musicApi.retryDownload(job.id) }.onSuccess { upsert(it) }.onFailure { messages.show(it.message ?: "Failed") }
     }
 
     fun play(job: JobOut) {
@@ -207,9 +207,9 @@ fun DownloadsScreen(onOpenSuggestion: (String) -> Unit) {
             ui.jobs.isEmpty() -> EmptyBox("No downloads yet. Find something in Search.")
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 items(ui.jobs, key = { it.id }) { job ->
-                    JobRow(job, vm, onOpenSuggestion, saved, ::save)
+                    JobRow(job, vm, onOpenSuggestion, saved, { save(it) })
                     ui.children[job.id]?.forEach { child ->
-                        Row(Modifier.padding(start = 24.dp)) { JobRow(child, vm, onOpenSuggestion, saved, ::save) }
+                        Row(Modifier.padding(start = 24.dp)) { JobRow(child, vm, onOpenSuggestion, saved, { save(it) }) }
                     }
                     HorizontalDivider()
                 }

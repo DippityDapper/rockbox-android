@@ -170,7 +170,7 @@ fun TagEditorScreen(song: SongRef, onClose: () -> Unit) {
 @Composable
 private fun TagEditorDialog(state: TagEditorState, vm: SongActionsViewModel) {
     AlertDialog(
-        onDismissRequest = vm::closeEditor,
+        onDismissRequest = { vm.closeEditor() },
         title = { Text("Edit tags") },
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
@@ -195,8 +195,8 @@ private fun TagEditorDialog(state: TagEditorState, vm: SongActionsViewModel) {
             }
         },
         confirmButton = {
-            TextButton(onClick = vm::saveTags, enabled = !state.loading && !state.saving && state.writable) { Text("Save") }
+            TextButton(onClick = { vm.saveTags() }, enabled = !state.loading && !state.saving && state.writable) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = vm::closeEditor) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { vm.closeEditor() }) { Text("Cancel") } },
     )
 }

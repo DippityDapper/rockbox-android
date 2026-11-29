@@ -6,6 +6,12 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
+data class HealthOut(
+    val ok: Boolean = false,
+    @SerialName("navidrome_url") val navidromeUrl: String? = null,
+)
+
+@Serializable
 data class LoginRequest(
     val username: String,
     val password: String,

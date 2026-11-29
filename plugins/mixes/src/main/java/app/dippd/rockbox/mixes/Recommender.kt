@@ -79,9 +79,9 @@ object Taste {
         for (s in songs) {
             val w = signals.getValue(s.id)
             if (w == 0.0) continue
-            artistOf(s)?.let { artistScore.merge(it, w, Double::plus) }
+            artistOf(s)?.let { artistScore.merge(it, w, { a, b -> a + b }) }
             val gs = genresOf(s)
-            gs.forEach { genreScore.merge(it, w / gs.size, Double::plus) }
+            gs.forEach { genreScore.merge(it, w / gs.size, { a, b -> a + b }) }
         }
         val topArtists = artistScore.filterValues { it > 0 }.entries.sortedByDescending { it.value }.map { it.key }
         val topGenres = genreScore.filterValues { it > 0 }.entries.sortedByDescending { it.value }.map { it.key }

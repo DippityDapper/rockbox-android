@@ -23,6 +23,7 @@ The root `build.gradle.kts` enforces the plugin rules at build time:
 - Every plugin module (`plugins/*`, `examples/*`, `quarry`) may depend only on `:sdk` and `:sdk-okhttp` among the project's modules.
 - Built-in plugins may add only Retrofit as an outside library, because Rockbox carries it for them.
 - No plugin source file may import `app.dippd.music.*`. At runtime the plugin class loader refuses those classes too.
+- No plugin source may use function references (`x::y`). Loaded from a plugin APK, they loop forever on Android 11 (seen on a Galaxy S21), so plugins use lambdas.
 
 ## Inside the app
 

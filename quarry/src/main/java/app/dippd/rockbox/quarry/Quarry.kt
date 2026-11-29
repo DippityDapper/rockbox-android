@@ -238,7 +238,23 @@ class QuarryCore(val ctx: PluginContext) {
         )
     }
 
-    suspend fun signIn(existing: Connection?, quarryUrl: String, navidromeUrl: String, username: String, password: String): Connection {
+    fun navidromeConnection(): Connection? {
+        val all = ctx.connections.all.value.filter { it.type == "navidrome" }
+        return all.firstOrNull { it.id == ctx.connections.active.value?.id } ?: all.firstOrNull()
+    }
+
+    suspend fun serverNavidromeUrl(quarryUrl: String): String? = runCatching {
+        authApi(normalizeBaseUrl(quarryUrl.trim())).health().navidromeUrl?.trim()?.trimEnd('/')
+    }.getOrNull()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+
+    suspend fun signIn(
+        existing: Connection?,
+        quarryUrl: String,
+        navidromeUrl: String,
+        username: String,
+        password: String,
+        reuseNavidromeId: String? = null,
+    ): Connection {
         val base = normalizeBaseUrl(quarryUrl.trim())
         val deviceName = "${Build.MANUFACTURER} ${Build.MODEL} (Rockbox)"
         val pair = authApi(base).login(LoginRequest(username.trim(), password, deviceName))
@@ -247,7 +263,7 @@ class QuarryCore(val ctx: PluginContext) {
             throw IllegalStateException("Quarry didn't return Navidrome credentials for this account")
         }
         val navUrl = navidromeUrl.trim().trimEnd('/')
-        val navidromeId = existing?.linkedTo
+        val navidromeId = existing?.linkedTo ?: reuseNavidromeId
         val result = ctx.services.call(
             "navidrome.connect/1",
             JsonObject(

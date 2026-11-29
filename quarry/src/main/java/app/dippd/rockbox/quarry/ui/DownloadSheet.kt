@@ -191,11 +191,11 @@ fun DownloadSheet(target: DownloadTarget, key: String, onDismiss: () -> Unit, on
             TargetOption("Server library (shows up in Navidrome)", selected = ui.target == "library") { vm.setTarget("library") }
             TargetOption("This phone (Music/Rockbox)", selected = ui.target == "device") { vm.setTarget("device") }
 
-            if (ui.target == "library") LibraryPicker(ui.libraries, ui.libraryId, vm::setLibrary)
+            if (ui.target == "library") LibraryPicker(ui.libraries, ui.libraryId, { vm.setLibrary(it) })
             if (ui.isCollection && ui.target == "library") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Also create a Navidrome playlist", Modifier.weight(1f))
-                    Switch(checked = ui.createPlaylist, onCheckedChange = vm::setCreatePlaylist)
+                    Switch(checked = ui.createPlaylist, onCheckedChange = { vm.setCreatePlaylist(it) })
                 }
             }
             if (ui.isCollection) Text("Playlist tracks download one at a time, about 20 s apart.", style = MaterialTheme.typography.bodySmall)

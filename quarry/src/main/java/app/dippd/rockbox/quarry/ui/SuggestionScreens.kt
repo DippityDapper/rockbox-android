@@ -246,11 +246,11 @@ fun SuggestionDetailScreen(id: String, onBack: () -> Unit) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (pending) {
-                            Button(onClick = vm::acceptSelected, enabled = !ui.busy && ui.checked.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = { vm.acceptSelected() }, enabled = !ui.busy && ui.checked.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                                 Text("Accept selected (${ui.checked.size})")
                             }
-                            OutlinedButton(onClick = vm::acceptPreTicked, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) { Text("Accept all pre-ticked") }
-                            TextButton(onClick = vm::dismiss, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) { Text("Ignore") }
+                            OutlinedButton(onClick = { vm.acceptPreTicked() }, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) { Text("Accept all pre-ticked") }
+                            TextButton(onClick = { vm.dismiss() }, enabled = !ui.busy, modifier = Modifier.fillMaxWidth()) { Text("Ignore") }
                         } else if (s.status == "obsolete") {
                             Text("Obsolete: the file was deleted or moved after this was suggested.")
                         } else {
@@ -259,7 +259,7 @@ fun SuggestionDetailScreen(id: String, onBack: () -> Unit) {
                         val applied = ui.applied
                         if (applied?.changeId != null) {
                             if (ui.undone) Text("Undone: the old tags are back.")
-                            else OutlinedButton(onClick = vm::undo, modifier = Modifier.fillMaxWidth()) { Text("Undo these changes") }
+                            else OutlinedButton(onClick = { vm.undo() }, modifier = Modifier.fillMaxWidth()) { Text("Undo these changes") }
                         }
                     }
                 }

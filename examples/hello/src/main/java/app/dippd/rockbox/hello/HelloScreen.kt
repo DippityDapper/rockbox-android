@@ -68,7 +68,7 @@ fun HelloScreen(scope: ScreenScope, sentFlow: StateFlow<List<Track>>, player: Pl
                         Text(pluginString(R.string.screen_intro), style = MaterialTheme.typography.bodyLarge)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = vm::tap) { Text(pluginString(R.string.tap)) }
+                        Button(onClick = { vm.tap() }) { Text(pluginString(R.string.tap)) }
                         Text(pluginString(R.string.counter, taps))
                     }
                     OutlinedButton(onClick = { crash = true }) { Text(pluginString(R.string.crash)) }

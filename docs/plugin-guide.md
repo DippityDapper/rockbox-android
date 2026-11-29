@@ -60,6 +60,7 @@ Rockbox notices the install while it runs. Open **Settings → Plugins**, check 
 - Depend on the SDK with `compileOnly`, never `implementation`. Rockbox provides the SDK classes at runtime.
 - Set `kotlin.stdlib.default.dependency=false` in `gradle.properties`, so Kotlin isn't packed into your APK.
 - Use the same Kotlin and Compose versions as the Rockbox release you target. For SDK 1.0 that is Kotlin 2.3.21 and Compose BOM 2026.11.01.
+- Don't use function references (`::signIn`, `vm::save`, `Double::plus`); write a lambda instead (`{ signIn() }`, `{ vm.save(it) }`, `{ a, b -> a + b }`). On Android 11 and older, a function reference in a plugin APK can call itself until Rockbox crashes. Rockbox's own build refuses them in its plugins.
 
 **Shared libraries.** These come from Rockbox, so don't bundle them:
 

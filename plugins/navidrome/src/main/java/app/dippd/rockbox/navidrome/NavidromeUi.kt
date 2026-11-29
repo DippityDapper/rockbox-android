@@ -103,7 +103,7 @@ fun NavidromeSetup(ctx: PluginContext, scope: SetupScope, onSaved: (String) -> U
         }
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text(if (existing == null) "Add a Navidrome server" else "Sign in to ${existing.name}") }, navigationIcon = { BackButton(scope::cancel) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(if (existing == null) "Add a Navidrome server" else "Sign in to ${existing.name}") }, navigationIcon = { BackButton({ scope.cancel() }) }) }) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -116,8 +116,8 @@ fun NavidromeSetup(ctx: PluginContext, scope: SetupScope, onSaved: (String) -> U
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = ::signIn, enabled = !busy && url.length > 8 && username.isNotBlank() && password.isNotEmpty()) { Text("Sign in") }
-                TextButton(onClick = scope::cancel) { Text("Cancel") }
+                Button(onClick = { signIn() }, enabled = !busy && url.length > 8 && username.isNotBlank() && password.isNotEmpty()) { Text("Sign in") }
+                TextButton(onClick = { scope.cancel() }) { Text("Cancel") }
                 if (busy) CircularProgressIndicator(Modifier.padding(start = 8.dp))
             }
         }

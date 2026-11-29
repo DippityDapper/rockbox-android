@@ -202,6 +202,9 @@ interface MusicApi {
 }
 
 interface AuthApi {
+    @GET("health")
+    suspend fun health(): HealthOut
+
     @POST("v1/auth/login")
     suspend fun login(@Body body: LoginRequest): TokenPair
 

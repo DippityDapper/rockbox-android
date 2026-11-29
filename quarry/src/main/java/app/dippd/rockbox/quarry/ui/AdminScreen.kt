@@ -103,7 +103,7 @@ private fun YtdlpCard(ui: AdminUi, vm: AdminViewModel) = Section("yt-dlp and Den
             OutlinedButton(onClick = { vm.updateNow("deno") }, enabled = !ui.updateRunning) { Text(if (ui.updating == "deno") "Updating…" else "Deno") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = ui.force, onCheckedChange = vm::setForce)
+            Checkbox(checked = ui.force, onCheckedChange = { vm.setForce(it) })
             Text("Force (reinstall even if current)", style = MaterialTheme.typography.bodySmall)
         }
         if (ui.updateRunning) {
@@ -174,10 +174,10 @@ private fun AiSettingsForm(ui: AdminUi, form: AiForm, saved: app.dippd.rockbox.q
             placeholder = { Text(if (stored) "stored (leave empty to keep)" else "not set") },
             modifier = Modifier.fillMaxWidth(),
         )
-        if (stored && form.provider == saved.provider) TextButton(onClick = vm::removeApiKey) { Text("Remove stored key") }
+        if (stored && form.provider == saved.provider) TextButton(onClick = { vm.removeApiKey() }) { Text("Remove stored key") }
     }
     ui.aiError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(onClick = vm::saveAi, enabled = !ui.aiSaving) { Text(if (ui.aiSaving) "Saving…" else "Save") }
+    Button(onClick = { vm.saveAi() }, enabled = !ui.aiSaving) { Text(if (ui.aiSaving) "Saving…" else "Save") }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -216,8 +216,8 @@ private fun ModelsCard(ui: AdminUi, vm: AdminViewModel) = Section("Local models 
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = ui.pullName, onValueChange = vm::setPullName, label = { Text("Model to pull, e.g. qwen3:4b") }, singleLine = true, modifier = Modifier.weight(1f))
-        Button(onClick = vm::pull, enabled = ui.pullName.isNotBlank()) { Text("Pull") }
+        OutlinedTextField(value = ui.pullName, onValueChange = { vm.setPullName(it) }, label = { Text("Model to pull, e.g. qwen3:4b") }, singleLine = true, modifier = Modifier.weight(1f))
+        Button(onClick = { vm.pull() }, enabled = ui.pullName.isNotBlank()) { Text("Pull") }
     }
     ui.pulls.values.forEach { p ->
         Text("${p.model}: ${p.status ?: ""}" + (p.error?.let { " ($it)" } ?: ""), style = MaterialTheme.typography.bodySmall)
@@ -236,9 +236,9 @@ private fun ModelsCard(ui: AdminUi, vm: AdminViewModel) = Section("Local models 
 private fun EvalCard(ui: AdminUi, vm: AdminViewModel) = Section("AI eval") {
     Text("Scores the current provider/model against the service's hand-checked test songs.", style = MaterialTheme.typography.bodySmall)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = ui.evalLimit, onValueChange = vm::setEvalLimit, label = { Text("Songs (empty = all)") }, singleLine = true,
+        OutlinedTextField(value = ui.evalLimit, onValueChange = { vm.setEvalLimit(it) }, label = { Text("Songs (empty = all)") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(180.dp))
-        Button(onClick = vm::runEval, enabled = ui.evalRun?.status != "running") { Text("Run eval") }
+        Button(onClick = { vm.runEval() }, enabled = ui.evalRun?.status != "running") { Text("Run eval") }
     }
     ui.evalError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     ui.evalRun?.let { run -> EvalRunView(run) }

@@ -222,7 +222,7 @@ class AdminViewModel(private val container: QuarryCore) : ViewModel() {
         loadModels(spinner = false)
     }
 
-    fun setEvalLimit(v: String) = _ui.update { it.copy(evalLimit = v.filter(Char::isDigit)) }
+    fun setEvalLimit(v: String) = _ui.update { it.copy(evalLimit = v.filter({ it.isDigit() })) }
 
     fun loadEvals() = viewModelScope.launch {
         apiCall { api.evals() }.onSuccess { list -> _ui.update { it.copy(evals = list.items) } }

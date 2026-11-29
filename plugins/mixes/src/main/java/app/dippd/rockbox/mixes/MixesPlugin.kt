@@ -102,7 +102,7 @@ class MixesPlugin : Plugin {
             topBar = {
                 TopAppBar(
                     title = { Text("Made for you") },
-                    navigationIcon = { BackButton(scope::back) },
+                    navigationIcon = { BackButton({ scope.back() }) },
                     actions = { IconButton(onClick = { loader.reload() }) { Icon(Icons.Default.Refresh, "Shuffle new mixes") } },
                 )
             },

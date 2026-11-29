@@ -47,6 +47,20 @@ subprojects {
             if (leaks.isNotEmpty()) {
                 throw GradleException("Plugin $projectPath reaches into Rockbox internals:\n" + leaks.joinToString("\n") { "  $it" })
             }
+            val reference = Regex("""::(?!class\b)[a-z]""")
+            val references = sources.files
+                .filter { it.invariantSeparatorsPath.contains("/src/main/") }
+                .flatMap { f ->
+                    f.readLines().withIndex()
+                        .filter { (_, line) -> !line.trimStart().startsWith("import ") && reference.containsMatchIn(line) }
+                        .map { (i, line) -> "${f.relativeTo(rootDir)}:${i + 1}: ${line.trim()}" }
+                }
+            if (references.isNotEmpty()) {
+                throw GradleException(
+                    "Plugin $projectPath uses function references (x::y). Loaded from a plugin APK on Android 11 and older, " +
+                        "they call themselves until the app crashes. Use a lambda instead:\n" + references.joinToString("\n") { "  $it" },
+                )
+            }
         }
     }
     tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(checkBoundaries) }

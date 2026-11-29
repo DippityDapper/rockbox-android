@@ -176,8 +176,8 @@ class QuarryCorePlugin : Plugin {
             }
         })
         registry.slot(Slot.SettingsPage(id = "quarry", title = "Quarry", summary = "Server switches, search providers and tools") { scope -> QuarrySettings(core, scope) })
-        registry.slot(Slot.Screen(id = "features", title = "Server features") { scope, _ -> ServerFeaturesScreen(onBack = scope::back, onProviders = { scope.ui.open("providers") }) })
-        registry.slot(Slot.Screen(id = "providers", title = "Search providers") { scope, _ -> ProvidersScreen(onBack = scope::back) })
+        registry.slot(Slot.Screen(id = "features", title = "Server features") { scope, _ -> ServerFeaturesScreen(onBack = { scope.back() }, onProviders = { scope.ui.open("providers") }) })
+        registry.slot(Slot.Screen(id = "providers", title = "Search providers") { scope, _ -> ProvidersScreen(onBack = { scope.back() }) })
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -185,7 +185,7 @@ class QuarryCorePlugin : Plugin {
     private fun QuarrySettings(core: QuarryCore, scope: ScreenScope) {
         val connection by core.connection.collectAsStateWithLifecycle()
         val me by core.me.collectAsStateWithLifecycle()
-        Scaffold(topBar = { TopAppBar(title = { Text("Quarry") }, navigationIcon = { BackButton(scope::back) }) }) { padding ->
+        Scaffold(topBar = { TopAppBar(title = { Text("Quarry") }, navigationIcon = { BackButton({ scope.back() }) }) }) { padding ->
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
                 if (connection == null || !core.hasService) {
                     Text(
@@ -233,7 +233,7 @@ class QuarryDownloadsPlugin : Plugin {
         registry.slot(Slot.Screen(id = "search", title = "Search online") { scope, a ->
             Gate(core, scope) {
                 remember(a) { app.dippd.rockbox.quarry.ui.InitialQuery.value = a.str("q").orEmpty(); 0 }
-                SearchScreen(onDownload = { t -> openSheet(scope.ui, t) }, onBack = scope::back)
+                SearchScreen(onDownload = { t -> openSheet(scope.ui, t) }, onBack = { scope.back() })
             }
         })
         registry.slot(Slot.Screen(id = "download", title = "Download") { scope, a -> DownloadScreen(core, scope, a) })
@@ -287,7 +287,7 @@ class QuarryDownloadsPlugin : Plugin {
             DownloadSheet(
                 target = target,
                 key = "download-${a.hashCode()}",
-                onDismiss = scope::back,
+                onDismiss = { scope.back() },
                 onQueued = { job ->
                     scope.ui.showMessage("Queued: ${job.title ?: "download"}" + if (job.target == "device") " (will be saved to this phone)" else "")
                     scope.back()
@@ -369,7 +369,7 @@ class QuarryDiscoveryPlugin : Plugin {
                     a.str("title") ?: "Discover online",
                     a.str("artist"),
                     a.str("song"),
-                    onBack = scope::back,
+                    onBack = { scope.back() },
                     onDownload = { r -> scope.ui.openPlugin("quarry-downloads", "download", args("result" to QJson.encodeToString(SearchResultOut.serializer(), r))) },
                 )
             }
@@ -496,7 +496,7 @@ class QuarryTogetherPlugin : Plugin {
 
     override fun onCreate(ctx: PluginContext, registry: Registry) {
         val core = Quarry.core
-        registry.slot(Slot.Screen(id = "together", title = "Listen together") { scope, _ -> Gate(core, scope) { ListenTogetherScreen(onBack = scope::back) } })
+        registry.slot(Slot.Screen(id = "together", title = "Listen together") { scope, _ -> Gate(core, scope) { ListenTogetherScreen(onBack = { scope.back() }) } })
         registry.slot(
             Slot.Action(
                 id = "together",
@@ -524,12 +524,12 @@ class QuarryToolsPlugin : Plugin {
         registry.slot(Slot.Screen(id = "fixes", title = "Fixes inbox") { scope, _ ->
             Gate(core, scope) { SuggestionsScreen(onOpen = { scope.ui.open("fix", args("id" to it)) }) }
         })
-        registry.slot(Slot.Screen(id = "fix", title = "Fix") { scope, a -> Gate(core, scope) { SuggestionDetailScreen(a.str("id").orEmpty(), onBack = scope::back) } })
-        registry.slot(Slot.Screen(id = "smart-playlist", title = "Smart playlist") { scope, _ -> Gate(core, scope) { SmartPlaylistScreen(onBack = scope::back) } })
-        registry.slot(Slot.Screen(id = "people", title = "People") { scope, _ -> Gate(core, scope) { PeopleScreen(onBack = scope::back) } })
-        registry.slot(Slot.Screen(id = "admin", title = "Admin") { scope, _ -> Gate(core, scope) { AdminScreen(onSettings = scope::back) } })
+        registry.slot(Slot.Screen(id = "fix", title = "Fix") { scope, a -> Gate(core, scope) { SuggestionDetailScreen(a.str("id").orEmpty(), onBack = { scope.back() }) } })
+        registry.slot(Slot.Screen(id = "smart-playlist", title = "Smart playlist") { scope, _ -> Gate(core, scope) { SmartPlaylistScreen(onBack = { scope.back() }) } })
+        registry.slot(Slot.Screen(id = "people", title = "People") { scope, _ -> Gate(core, scope) { PeopleScreen(onBack = { scope.back() }) } })
+        registry.slot(Slot.Screen(id = "admin", title = "Admin") { scope, _ -> Gate(core, scope) { AdminScreen(onSettings = { scope.back() }) } })
         registry.slot(Slot.Screen(id = "edit-tags", title = "Edit tags") { scope, a ->
-            Gate(core, scope) { TagEditorScreen(SongRef(a.str("id").orEmpty(), a.str("title").orEmpty()), onClose = scope::back) }
+            Gate(core, scope) { TagEditorScreen(SongRef(a.str("id").orEmpty(), a.str("title").orEmpty()), onClose = { scope.back() }) }
         })
         registry.slot(Slot.Screen(id = "delete", title = "Delete") { scope, a -> DeleteScreen(core, scope, a.str("id").orEmpty(), a.str("title").orEmpty()) })
         val isNavidrome: (app.dippd.rockbox.sdk.Item) -> Boolean = { it is Track && it.id.source == "navidrome" && it.id.connection == core.navidromeConnectionId() && core.hasService }
@@ -567,7 +567,7 @@ class QuarryToolsPlugin : Plugin {
         val coroutines = rememberCoroutineScope()
         Box(Modifier.fillMaxSize()) {
             AlertDialog(
-                onDismissRequest = scope::back,
+                onDismissRequest = { scope.back() },
                 title = { Text("Delete “$title”?") },
                 text = { Text("The file is deleted from the server for everyone.") },
                 confirmButton = {
@@ -580,7 +580,7 @@ class QuarryToolsPlugin : Plugin {
                         }
                     }) { Text("Delete") }
                 },
-                dismissButton = { TextButton(onClick = scope::back) { Text("Cancel") } },
+                dismissButton = { TextButton(onClick = { scope.back() }) { Text("Cancel") } },
             )
         }
     }
@@ -594,7 +594,7 @@ private fun Gate(core: QuarryCore, scope: ScreenScope, content: @Composable () -
         content()
         return
     }
-    Scaffold(topBar = { TopAppBar(title = { Text("Quarry") }, navigationIcon = { BackButton(scope::back) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Quarry") }, navigationIcon = { BackButton({ scope.back() }) }) }) { padding ->
         Text(
             "Sign in to Quarry first: Settings › Connections › “Quarry (with Navidrome)”.",
             modifier = Modifier.padding(padding).padding(16.dp),

@@ -186,6 +186,7 @@ class AppContainer(val app: Application) {
             },
             cancelNotification = { pluginId, key -> Notifications.cancel(app, Notifications.pluginNotificationId(pluginId, key)) },
             appVisible = { inForeground },
+            calls = mapOf(UpdateManager.CHECK_SERVICE to { _ -> updates.checkWhenTold() }),
         )
     }
 

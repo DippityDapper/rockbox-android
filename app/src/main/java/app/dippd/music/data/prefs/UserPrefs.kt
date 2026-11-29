@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.dippd.music.data.AppJson
+import app.dippd.music.library.ListView
 import app.dippd.music.library.SongSort
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -56,6 +57,7 @@ data class Prefs(
 
     val songSort: SongSort = SongSort.TITLE,
     val songSortReversed: Boolean = false,
+    val playlistViews: Map<String, ListView> = emptyMap(),
 )
 
 class UserPrefs(private val context: Context, scope: CoroutineScope) {

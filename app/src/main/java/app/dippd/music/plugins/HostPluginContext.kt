@@ -42,6 +42,7 @@ class HostServices(
     val notify: (pluginId: String, key: String, title: String, text: String, progress: Int?) -> Unit,
     val cancelNotification: (pluginId: String, key: String) -> Unit,
     val appVisible: () -> Boolean = { true },
+    val calls: Map<String, suspend (JsonObject) -> JsonObject?> = emptyMap(),
 )
 
 class PluginAndroidContext(base: Context, private val res: Resources, private val loader: ClassLoader) : ContextWrapper(base) {

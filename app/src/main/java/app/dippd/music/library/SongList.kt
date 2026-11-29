@@ -5,6 +5,9 @@ import kotlinx.serialization.Serializable
 import java.text.Normalizer
 
 @Serializable
+data class ListView(val sort: SongSort? = null, val reversed: Boolean = false)
+
+@Serializable
 enum class SongSort(val label: String, val highFirst: Boolean) {
     TITLE("Title", false),
     ARTIST("Artist", false),
@@ -46,6 +49,12 @@ object SongList {
             SongSort.LENGTH -> number(highFirst) { it.durationMs }.then(byTitle)
         }
         return tracks.sortedWith(comparator)
+    }
+
+    fun view(tracks: List<Track>, sort: SongSort?, reversed: Boolean): List<Track> = when {
+        sort != null -> sorted(tracks, sort, reversed)
+        reversed -> tracks.asReversed().toList()
+        else -> tracks
     }
 
     fun apply(tracks: List<Track>, query: String, sort: SongSort, reversed: Boolean): List<Track> {

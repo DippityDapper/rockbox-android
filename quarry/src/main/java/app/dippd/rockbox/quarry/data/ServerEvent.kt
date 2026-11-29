@@ -29,6 +29,8 @@ sealed interface ServerEvent {
 
     data class RoomClosed(val room: app.dippd.rockbox.quarry.api.RoomOut) : ServerEvent
 
+    data class ClientUpdate(val release: app.dippd.rockbox.quarry.api.ClientReleaseOut) : ServerEvent
+
     data class Unknown(val name: String, val data: String) : ServerEvent
 }
 
@@ -63,6 +65,7 @@ fun parseServerEvent(name: String?, data: String, json: Json): ServerEvent = run
         "cleanup" -> ServerEvent.Cleanup(json.parseToJsonElement(data))
         "room" -> ServerEvent.Room(json.decodeFromString(app.dippd.rockbox.quarry.api.RoomOut.serializer(), data))
         "room_closed" -> ServerEvent.RoomClosed(json.decodeFromString(app.dippd.rockbox.quarry.api.RoomOut.serializer(), data))
+        "client_update" -> ServerEvent.ClientUpdate(json.decodeFromString(app.dippd.rockbox.quarry.api.ClientReleaseOut.serializer(), data))
         else -> ServerEvent.Unknown(name ?: "message", data)
     }
 }.getOrElse { ServerEvent.Unknown(name ?: "message", data) }

@@ -36,6 +36,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -131,6 +136,22 @@ class UpdateManager(
         store.setAuto(packageName, on)
         refresh()
     }
+
+    suspend fun checkWhenTold(): JsonObject {
+        val now = System.currentTimeMillis()
+        if (now - toldAt >= TOLD_GAP_MS) {
+            toldAt = now
+            check()
+            val s = state.value
+            if (s.canInstall && s.available.any { it.auto && !it.busy && !it.needsTap }) UpdateWorker.runSoon(app)
+        }
+        return buildJsonObject {
+            put("available", JsonArray(state.value.available.map { JsonPrimitive("${it.name} ${it.latest?.version.orEmpty()}") }))
+        }
+    }
+
+    @Volatile
+    private var toldAt = 0L
 
     fun checkIfStale() {
         if (System.currentTimeMillis() - store.lastChecked > STALE_MS) scope.launch { check() }
@@ -377,6 +398,8 @@ class UpdateManager(
     }
 
     companion object {
+        const val CHECK_SERVICE = "rockbox.updates.check/1"
+        private const val TOLD_GAP_MS = 60_000L
         private const val STALE_MS = 12 * 60 * 60_000L
         private const val INSTALL_WAIT_MS = 10 * 60_000L
     }

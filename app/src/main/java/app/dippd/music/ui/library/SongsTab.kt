@@ -122,7 +122,6 @@ fun SongsTab(folder: ItemId) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     var query by rememberSaveable { mutableStateOf("") }
-    var sorting by remember { mutableStateOf(false) }
     val sort = prefs.songSort
     val reversed = prefs.songSortReversed
     val visible = remember(state.songs, query, sort, reversed) { SongList.apply(state.songs, query, sort, reversed) }
@@ -143,29 +142,7 @@ fun SongsTab(folder: ItemId) {
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box {
-                TextButton(onClick = { sorting = true }) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(sort.label)
-                }
-                DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
-                    SongSort.entries.forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(option.label) },
-                            leadingIcon = { if (option == sort) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp)) },
-                            onClick = {
-                                sorting = false
-                                setSort(option, if (option == sort) reversed else false)
-                            },
-                        )
-                    }
-                }
-            }
-            IconButton(onClick = { setSort(sort, !reversed) }) {
-                val up = sort.highFirst == reversed
-                Icon(if (up) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, directionLabel(sort, reversed))
-            }
+            SortControls(sort, reversed, onChange = { next, flip -> setSort(next ?: SongSort.TITLE, flip) })
             Spacer(Modifier.weight(1f))
             if (state.loading && state.songs.isNotEmpty()) CircularProgressIndicator(Modifier.size(16.dp).padding(end = 4.dp), strokeWidth = 2.dp)
             Text(countText(visible.size, state.songs.size, query.isNotBlank()), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
@@ -188,17 +165,6 @@ fun SongsTab(folder: ItemId) {
                 }
             }
         }
-    }
-}
-
-private fun directionLabel(sort: SongSort, reversed: Boolean): String {
-    val highFirst = sort.highFirst != reversed
-    return when (sort) {
-        SongSort.TITLE, SongSort.ARTIST, SongSort.ALBUM -> if (highFirst) "Z to A" else "A to Z"
-        SongSort.ADDED, SongSort.PLAYED -> if (highFirst) "Newest first" else "Oldest first"
-        SongSort.PLAYS -> if (highFirst) "Most first" else "Fewest first"
-        SongSort.YEAR -> if (highFirst) "Newest first" else "Oldest first"
-        SongSort.LENGTH -> if (highFirst) "Longest first" else "Shortest first"
     }
 }
 

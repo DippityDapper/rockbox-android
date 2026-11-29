@@ -437,3 +437,12 @@ data class DiscoverSourceOut(val id: String, val name: String, val discovers: Li
 
 @Serializable
 data class DiscoverSourcesOut(val sources: List<DiscoverSourceOut> = emptyList())
+
+@Serializable
+data class ClientReleaseOut(
+    val app: String = "",
+    val repo: String = "",
+    val version: String,
+    val tag: String = "",
+    val url: String? = null,
+)

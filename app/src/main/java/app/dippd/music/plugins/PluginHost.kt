@@ -258,11 +258,22 @@ class PluginHost(
 
     fun services(callerId: String): Services = object : Services {
         override suspend fun call(name: String, request: JsonObject): JsonObject? {
+            servicesProvider().calls[name]?.let { host ->
+                return try {
+                    host(request)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Host service $name failed for $callerId", e)
+                    null
+                }
+            }
             val owner = collect { c -> c.services.entries.toList() }.firstOrNull { it.value.key == name } ?: return null
             return guarded(owner.pluginId) { owner.value.value(request) }
         }
 
-        override fun has(name: String): Boolean = collect { c -> c.services.keys.toList() }.any { it.value == name }
+        override fun has(name: String): Boolean =
+            name in servicesProvider().calls || collect { c -> c.services.keys.toList() }.any { it.value == name }
     }
 
     fun runAction(contribution: Contribution, items: List<Item>) {

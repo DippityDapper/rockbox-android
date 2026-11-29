@@ -20,6 +20,7 @@ A plugin is a separate app. Anyone can write one and share it, with nothing to m
 - **Sound:** fade between songs, ReplayGain volume levelling, equalizer and bass boost, skip silence, sleep timer.
 - **Your music:** music already on the phone, with lyrics from the files' own tags. Playlists and likes kept on the phone, play history and listening stats.
 - **Songs:** every song on a server in one list you can search by title, artist or album and sort by title, artist, album, recently added, most or recently played, year or length.
+- **Playlists:** each playlist can be shown sorted the same ways, remembered per playlist on the phone. The playlist's own order never changes.
 - **Offline:** downloads, "keep downloaded" rules and offline mode. These work for any plugin's music that can be downloaded.
 - **Sync:** one screen where every plugin's sync task has a **Sync now** button.
 - **Look:** themes, including dynamic color and pure black.

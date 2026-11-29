@@ -49,7 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.music.AppContainer
+import app.dippd.music.library.ListView
 import app.dippd.music.library.LocalCollections
+import app.dippd.music.library.SongList
 import app.dippd.music.offline.KeepRules
 import app.dippd.music.offline.OfflineViews
 import app.dippd.music.ui.common.CollectionCard
@@ -249,7 +251,12 @@ fun CollectionScreen(id: ItemId, title: String) {
 @Composable
 private fun CollectionContent(container: AppContainer, id: ItemId, title: String, data: CollectionPage) {
     val nav = LocalBrowseNav.current
-    val tracks = data.items.filterIsInstance<Track>()
+    val prefs by container.prefs.prefs.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val sortable = id.kind == Kind.PLAYLIST
+    val view = if (sortable) prefs.playlistViews[id.toString()] ?: ListView() else ListView()
+    val inOrder = data.items.filterIsInstance<Track>()
+    val tracks = remember(inOrder, view) { SongList.view(inOrder, view.sort, view.reversed) }
     val collections = data.items.filterIsInstance<Collection>()
     val header = data.header
     val leading = if (id.kind == Kind.ALBUM) TrackLeading.TrackNumber else TrackLeading.Cover
@@ -299,6 +306,25 @@ private fun CollectionContent(container: AppContainer, id: ItemId, title: String
             }
         }
         if (id.kind == Kind.ARTIST && tracks.isNotEmpty()) item { SectionTitle("Top songs") }
+        if (sortable && tracks.size > 1) {
+            item(key = "sort") {
+                SortControls(
+                    view.sort,
+                    view.reversed,
+                    originalLabel = "Playlist order",
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    onChange = { sort, reversed ->
+                        val key = id.toString()
+                        scope.launch {
+                            container.prefs.update { p ->
+                                val next = ListView(sort, reversed)
+                                p.copy(playlistViews = if (next == ListView()) p.playlistViews - key else p.playlistViews + (key to next))
+                            }
+                        }
+                    },
+                )
+            }
+        }
         itemsIndexed(tracks, key = { i, t -> "${t.id}#$i" }) { i, t ->
             TrackItem(t, onClick = { container.play(tracks, i) }, leading = leading)
         }

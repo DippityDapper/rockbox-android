@@ -59,4 +59,13 @@ class ServerEventParserTest {
         assertEquals("Song.opus", DeviceSaver.fileNameFrom("""attachment; filename="Song.opus""""))
         assertEquals(null, DeviceSaver.fileNameFrom(null))
     }
+
+    @Test
+    fun clientUpdateCarriesTheNewVersion() {
+        val e = parse("client_update", """{"app":"Rockbox","repo":"o/r","version":"0.1.7","tag":"v0.1.7","url":"https://example.org/r","published_at":"2026-11-29T20:00:00Z"}""")
+        e as ServerEvent.ClientUpdate
+        assertEquals("0.1.7", e.release.version)
+        assertEquals("v0.1.7", e.release.tag)
+        assertEquals(ServerEvent.Unknown("client_update", "{}"), parse("client_update", "{}"))
+    }
 }

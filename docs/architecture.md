@@ -141,6 +141,7 @@ Plugins run inside Rockbox's process. They have Rockbox's Android permissions an
 - **Automatic updates.** Each app has its own switch, on by default. The daily run installs plugins first and Rockbox last, and only while Rockbox isn't on screen; Rockbox itself also waits until nothing is playing (otherwise it tries again an hour later).
 - **When Android wants a tap.** Android installs silently only when Rockbox updates itself or an app it installed, on Android 12 and newer. Otherwise Android asks. In the foreground Rockbox opens the prompt right away. In a background run it drops that attempt and posts one "Update ready to install" notification that opens **Settings → Updates**; the app then shows on Home as needing you.
 - **After a self-update.** `SelfUpdatedReceiver` (`MY_PACKAGE_REPLACED`) posts "Rockbox was updated".
+- **When a server says there's a release.** Plugins can call the host service `rockbox.updates.check/1` ([contract](contracts/rockbox.md)) to run the check right away. Quarry calls it once per new version, when its server sends a `client_update` event or reports a newer release at `GET /v1/client-update` on sign-in. Rockbox still checks GitHub itself, so a server can only make it look sooner.
 
 ## Storage
 

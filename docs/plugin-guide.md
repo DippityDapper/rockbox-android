@@ -148,7 +148,7 @@ registry.service("example.greet/1") { request ->
 val answer = ctx.services.call("example.greet/1", buildJsonObject { put("name", "Rockbox") })
 ```
 
-Put the version in the name (`/1`). If you have to change the request or the answer, register `/2` next to `/1`. The services that ship with Rockbox are documented in [contracts](contracts/navidrome.md).
+Put the version in the name (`/1`). If you have to change the request or the answer, register `/2` next to `/1`. The services that ship with Rockbox are documented in [contracts](contracts/navidrome.md); Rockbox itself answers a few too ([contracts/rockbox.md](contracts/rockbox.md)), such as asking it to check for updates.
 
 ## Resources
 

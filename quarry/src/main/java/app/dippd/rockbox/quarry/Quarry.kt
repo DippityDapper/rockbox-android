@@ -6,6 +6,7 @@ import app.dippd.rockbox.quarry.api.DiscoverSeed
 import app.dippd.rockbox.quarry.api.DiscoverSourceOut
 import app.dippd.rockbox.quarry.api.DiscoverMixIn
 import app.dippd.rockbox.quarry.api.AuthApi
+import app.dippd.rockbox.quarry.api.ClientReleaseOut
 import app.dippd.rockbox.quarry.api.FeaturesOut
 import app.dippd.rockbox.quarry.api.LoginRequest
 import app.dippd.rockbox.quarry.api.MeOut
@@ -21,6 +22,7 @@ import app.dippd.rockbox.quarry.api.parseApiError
 import app.dippd.rockbox.quarry.data.DeviceDownloads
 import app.dippd.rockbox.quarry.data.DeviceSaver
 import app.dippd.rockbox.quarry.data.EventStream
+import app.dippd.rockbox.quarry.data.ServerEvent
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.History
 import app.dippd.rockbox.sdk.Connection
@@ -162,6 +164,17 @@ class QuarryCore(val ctx: PluginContext) {
         }
         apiCall { musicApi.me() }.onSuccess { me.value = it }
         apiCall { musicApi.features() }.onSuccess { features.value = it }
+        apiCall { musicApi.clientUpdate() }.getOrNull()?.let { clientRelease(it) }?.let { tellRockbox(it) }
+    }
+
+    private fun clientRelease(element: kotlinx.serialization.json.JsonElement): ClientReleaseOut? =
+        if (element is kotlinx.serialization.json.JsonObject) runCatching { QJson.decodeFromJsonElement(ClientReleaseOut.serializer(), element) }.getOrNull() else null
+
+    suspend fun tellRockbox(release: ClientReleaseOut) {
+        val version = release.version.trim()
+        if (version.isEmpty() || version == ctx.settings.string(TOLD_VERSION)) return
+        val answer = ctx.services.call(UPDATE_CHECK, JsonObject(mapOf("version" to JsonPrimitive(version), "from" to JsonPrimitive("quarry"))))
+        if (answer != null) ctx.settings.putString(TOLD_VERSION, version)
     }
 
     val events = EventStream(musicClient, baseUrl = { url()?.takeIf { hasService } }, json = QJson, scope = appScope)
@@ -299,10 +312,15 @@ class QuarryCore(val ctx: PluginContext) {
         appScope.launch {
             connection.map { it?.id }.distinctUntilChanged().collect { refreshMe() }
         }
+        appScope.launch {
+            events.events.collect { event -> if (event is ServerEvent.ClientUpdate) tellRockbox(event.release) }
+        }
     }
 
     companion object {
         const val TYPE = "quarry"
+        const val UPDATE_CHECK = "rockbox.updates.check/1"
+        private const val TOLD_VERSION = "client_update.told"
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
     }
 }

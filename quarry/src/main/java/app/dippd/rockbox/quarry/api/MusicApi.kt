@@ -20,6 +20,9 @@ interface MusicApi {
     @GET("v1/features")
     suspend fun features(): FeaturesOut
 
+    @GET("v1/client-update")
+    suspend fun clientUpdate(): kotlinx.serialization.json.JsonElement
+
     @PUT("v1/admin/features")
     suspend fun putFeatures(@Body patch: FeaturesPatch): FeaturesOut
 

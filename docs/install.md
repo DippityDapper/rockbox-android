@@ -26,6 +26,7 @@ Rockbox checks GitHub for a new release once a day. **Settings → Updates** lis
 - **Update automatically** is on for each of them unless you turn it off. New versions then install on their own while you aren't using Rockbox, and Rockbox itself waits until nothing is playing.
 - With it off, Home and Settings → Updates say **Update available**, with an **Update** button. A plugin's page under Settings → Plugins has the same button and switch.
 - **Check now** looks for a new release right away.
+- With Quarry, your server also watches for new releases and tells Rockbox within about 15 minutes of one coming out.
 
 What Android asks of you:
 

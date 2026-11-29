@@ -75,4 +75,13 @@ class SongListTest {
         assertEquals(emptyList<String>(), keys(SongList.apply(songs, "nothing here", SongSort.TITLE, false)))
         assertEquals(4, SongList.apply(songs, "", SongSort.TITLE, false).size)
     }
+
+    @Test
+    fun playlistOrderStaysAsSavedUnlessAViewIsChosen() {
+        assertEquals(listOf("1", "2", "3", "4"), keys(SongList.view(songs, null, false)))
+        assertEquals(listOf("4", "3", "2", "1"), keys(SongList.view(songs, null, true)))
+        assertEquals(listOf("2", "4", "3", "1"), keys(SongList.view(songs, SongSort.TITLE, false)))
+        assertEquals(listOf("1", "2", "3", "4"), keys(songs))
+        assertEquals(ListView(), ListView(null, false))
+    }
 }

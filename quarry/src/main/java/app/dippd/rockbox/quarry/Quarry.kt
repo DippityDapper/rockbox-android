@@ -53,7 +53,6 @@ import java.io.IOException
 import java.net.URLEncoder
 
 private const val DISCOVERY_TTL_MS = 30 * 60_000L
-private const val DISCOVERY_OFF = "discovery.off"
 
 class QuarryCore(val ctx: PluginContext) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -185,30 +184,22 @@ class QuarryCore(val ctx: PluginContext) {
 
     val discoverySources = MutableStateFlow<List<DiscoverSourceOut>?>(null)
 
-    val discoveryOff = MutableStateFlow(ctx.settings.string(DISCOVERY_OFF).orEmpty().split(",").filter { it.isNotBlank() }.toSet())
-
-    suspend fun loadDiscoverySources(): List<DiscoverSourceOut> {
+    suspend fun loadDiscoverySources(): List<DiscoverSourceOut>? {
         discoverySources.value?.let { return it }
-        val list = runCatching { musicApi.discoverSources().sources }.getOrDefault(emptyList())
+        val list = apiCall { musicApi.discoverSources().sources }.getOrNull() ?: return null
         discoverySources.value = list
         return list
     }
 
-    fun setDiscoverySource(id: String, on: Boolean) {
-        val next = if (on) discoveryOff.value - id else discoveryOff.value + id
-        discoveryOff.value = next
-        ctx.settings.putString(DISCOVERY_OFF, next.joinToString(","))
-    }
-
     suspend fun discoverySourcesFor(kind: String): List<String>? {
-        val all = loadDiscoverySources().filter { kind in it.discovers }
-        if (all.isEmpty()) return null
-        return all.map { it.id }.filter { it !in discoveryOff.value }
+        val off = phone.sourcesOff.value
+        val known = loadDiscoverySources() ?: if (off.isEmpty()) return null else throw IOException("Couldn't load the discovery sources")
+        return known.filter { kind in it.discovers && it.id !in off }.map { it.id }
     }
 
     @Suppress("UNCHECKED_CAST")
     suspend fun <T : Any> cachedDiscovery(key: String, load: suspend () -> T): T {
-        val full = "${connection.value?.id}:${discoveryOff.value.sorted()}:$key"
+        val full = "${connection.value?.id}:${phone.sourcesOff.value.sorted()}:$key"
         discoveryCache[full]?.let { (at, value) -> if (System.currentTimeMillis() - at < DISCOVERY_TTL_MS) return value as T }
         val value = load()
         discoveryCache[full] = System.currentTimeMillis() to value
@@ -221,14 +212,16 @@ class QuarryCore(val ctx: PluginContext) {
         val seeds = ctx.history.favourites(200).distinctBy { it.artistLine }.take(5).map { DiscoverSeed(it.artistLine.ifBlank { null }, it.title) }
         val sources = discoverySourcesFor("similar")
         if (seeds.isEmpty() || sources?.isEmpty() == true) emptyList()
-        else musicApi.discoverMix(DiscoverMixIn(seeds, sources = sources)).results.filter { it.inLibrary.isEmpty() }
+        else musicApi.discoverMix(DiscoverMixIn(seeds, sources = sources)).results.filter { it.inLibrary.isEmpty() }.onThisPhone()
     }
 
     suspend fun similarTo(artist: String?, title: String): List<SearchResultOut> {
         val sources = discoverySourcesFor("similar")
         if (sources?.isEmpty() == true) return emptyList()
-        return musicApi.discoverMix(DiscoverMixIn(listOf(DiscoverSeed(artist, title)), sources = sources)).results
+        return musicApi.discoverMix(DiscoverMixIn(listOf(DiscoverSeed(artist, title)), sources = sources)).results.onThisPhone()
     }
+
+    fun List<SearchResultOut>.onThisPhone(): List<SearchResultOut> = filter { phone.usesSource(it.source) }
 
     fun preview(result: SearchResultOut) {
         ctx.player.playStream(

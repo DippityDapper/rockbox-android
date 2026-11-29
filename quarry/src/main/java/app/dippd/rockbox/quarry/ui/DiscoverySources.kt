@@ -17,7 +17,7 @@ import app.dippd.rockbox.quarry.QuarryCore
 @Composable
 fun DiscoverySourceChips(core: QuarryCore, kinds: Set<String>, modifier: Modifier = Modifier) {
     val sources by core.discoverySources.collectAsStateWithLifecycle()
-    val off by core.discoveryOff.collectAsStateWithLifecycle()
+    val off by core.phone.sourcesOff.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { core.loadDiscoverySources() }
     val list = sources.orEmpty().filter { s -> s.discovers.any { it in kinds } }
     if (list.size < 2) return
@@ -28,7 +28,7 @@ fun DiscoverySourceChips(core: QuarryCore, kinds: Set<String>, modifier: Modifie
     ) {
         items(list, key = { it.id }) { s ->
             val on = s.id !in off
-            FilterChip(selected = on, onClick = { core.setDiscoverySource(s.id, !on) }, label = { Text(s.name) })
+            FilterChip(selected = on, onClick = { core.phone.setSource(s.id, !on) }, label = { Text(s.name) })
         }
     }
 }

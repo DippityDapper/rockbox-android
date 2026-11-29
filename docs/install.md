@@ -40,6 +40,6 @@ Rockbox never stores your password; it keeps the token your server gives it.
 
 ## Choosing features on each phone
 
-With Quarry, **Settings → Quarry → On this phone** turns features off on that phone only: each search provider, uploads, fixes, lyrics from LRCLIB, discovery and Listen together. Your other phones and other people on the server keep their own choices.
+With Quarry, **Settings → Quarry → On this phone** turns features off on that phone only: each source (a source that's off is used neither for search nor for recommendations), uploads, fixes, lyrics from LRCLIB, discovery and Listen together. Your other phones and other people on the server keep their own choices.
 
 Under **For everyone on the server**, admins decide what the server allows. Something turned off there is off on every phone. To remove online search and the Downloads tab from a phone completely, turn off **Quarry downloads** under **Settings → Plugins**.

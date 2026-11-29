@@ -45,7 +45,7 @@ import app.dippd.rockbox.quarry.ui.ResultRow
 @Composable
 fun OnlineMixScreen(title: String, artist: String?, songTitle: String?, onBack: () -> Unit, onDownload: (SearchResultOut) -> Unit) {
     val container = quarry()
-    val off by container.discoveryOff.collectAsStateWithLifecycle()
+    val off by container.phone.sourcesOff.collectAsStateWithLifecycle()
     val loader = rememberLoader("online-$artist-$songTitle-${off.sorted()}") {
         if (songTitle == null) container.recommendedSongs() else container.similarTo(artist, songTitle)
     }

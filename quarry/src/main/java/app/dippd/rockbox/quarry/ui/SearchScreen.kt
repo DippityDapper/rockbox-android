@@ -96,7 +96,7 @@ class SearchViewModel(private val container: QuarryCore) : ViewModel() {
     init {
         viewModelScope.launch {
             val all = loaded.await() ?: return@launch
-            val usable = all.filter { container.phone.usesProvider(it.id) }
+            val usable = all.filter { container.phone.usesSource(it.id) }
             _ui.update { it.copy(providers = usable, allOff = all.isNotEmpty() && usable.isEmpty()) }
         }
     }
@@ -130,7 +130,7 @@ class SearchViewModel(private val container: QuarryCore) : ViewModel() {
             } else {
                 _ui.update { it.copy(resolved = null, results = LoadState.Loading) }
                 val all = loaded.await()
-                val phoneOff = container.phone.searchOff.value
+                val phoneOff = container.phone.sourcesOff.value
                 if (all == null && phoneOff.isNotEmpty()) {
                     _ui.update { it.copy(results = LoadState.Error("Couldn't load the search providers")) }
                     return@launch

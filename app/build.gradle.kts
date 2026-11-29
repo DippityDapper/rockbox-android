@@ -23,8 +23,8 @@ android {
         applicationId = "app.dippd.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
 
         val appName = providers.gradleProperty("appName").get()
         resValue("string", "app_name", appName)

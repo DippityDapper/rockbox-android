@@ -35,7 +35,7 @@ A plugin is a separate app. Anyone can write one and share it, with nothing to m
 - Popular now and new releases, online mixes.
 - Listen together, accounts for family and friends.
 - Fixes inbox for tags, smart playlists, server admin.
-- Each phone picks its own search providers and features under **Settings → Quarry → On this phone**. Admins set what the server allows for everyone.
+- Each phone picks its own sources (for search and recommendations) and features under **Settings → Quarry → On this phone**. Admins set what the server allows for everyone.
 
 **Private by design.** Rockbox talks only to the servers you add. Plugins say whether they contact outside services, and you decide whether to trust each one. Passwords are used once to sign in and are never stored.
 

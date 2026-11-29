@@ -190,15 +190,14 @@ class QuarryCorePlugin : Plugin {
         val me by core.me.collectAsStateWithLifecycle()
         val features by core.features.collectAsStateWithLifecycle()
         val off by core.phone.off.collectAsStateWithLifecycle()
-        val searchOff by core.phone.searchOff.collectAsStateWithLifecycle()
+        val sourcesOff by core.phone.sourcesOff.collectAsStateWithLifecycle()
         val discoverySources by core.discoverySources.collectAsStateWithLifecycle()
-        val discoveryOff by core.discoveryOff.collectAsStateWithLifecycle()
         var providers by remember { mutableStateOf<List<ProviderOut>?>(null) }
         LaunchedEffect(connection?.id) {
             if (connection == null || !core.hasService) return@LaunchedEffect
             core.refreshMe()
             providers = apiCall { core.musicApi.providers() }.getOrNull()
-            core.loadDiscoverySources()
+            if (PhoneFeature.DISCOVERY.onServer(core.features.value)) core.loadDiscoverySources()
         }
         Scaffold(topBar = { TopAppBar(title = { Text("Quarry") }, navigationIcon = { BackButton({ scope.back() }) }) }) { padding ->
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -225,34 +224,22 @@ class QuarryCorePlugin : Plugin {
                     )
                 }
 
-                SettingsHeader("Search providers on this phone")
-                val list = providers
+                SettingsHeader("Sources on this phone")
+                val searching = features?.downloadsEnabled != false
+                val discovering = PhoneFeature.DISCOVERY.onServer(features) && PhoneFeature.DISCOVERY !in off
+                val sources = phoneSources(providers.takeIf { searching }, discoverySources.takeIf { discovering })
                 when {
-                    features?.downloadsEnabled == false -> Note("Online search and downloads are off on the server.")
-                    list == null -> Note("Loading…")
-                    list.isEmpty() -> Note("The server has no search providers turned on.")
+                    providers == null && searching -> Note("Loading…")
+                    sources.isEmpty() -> Note("The server has no sources turned on.")
                     else -> {
-                        Note("Where online search looks from this phone. Links you paste or share still work.")
-                        list.forEach { p ->
-                            providerNames[p.id] = p.name
-                            SwitchRow(
-                                p.name,
-                                p.id !in searchOff,
-                                { core.phone.setProvider(p.id, it) },
-                                p.contacts.ifBlank { null }?.let { "Searches go to $it" } ?: p.description.ifBlank { null },
-                            )
+                        Note("A source that's off here isn't used by this phone for search or recommendations. Links you paste or share still work.")
+                        sources.forEach { source ->
+                            providerNames[source.id] = source.name
+                            SwitchRow(source.name, source.id !in sourcesOff, { core.phone.setSource(source.id, it) }, source.summary)
                         }
                     }
                 }
                 Note("To remove online search and the Downloads tab from this phone completely, turn off “Quarry downloads” in Settings › Plugins.")
-
-                val sources = discoverySources.orEmpty()
-                if (PhoneFeature.DISCOVERY.onServer(features) && PhoneFeature.DISCOVERY !in off && sources.size >= 2) {
-                    SettingsHeader("Discovery sources on this phone")
-                    sources.forEach { s ->
-                        SwitchRow(s.name, s.id !in discoveryOff, { core.setDiscoverySource(s.id, it) }, discoveryKinds(s.discovers))
-                    }
-                }
 
                 SettingsHeader("For everyone on the server")
                 LinkRow(
@@ -280,14 +267,6 @@ class QuarryCorePlugin : Plugin {
         }
     }
 
-    private fun discoveryKinds(kinds: List<String>): String? = kinds.mapNotNull {
-        when (it) {
-            "similar" -> "similar songs"
-            "charts" -> "popular now"
-            "releases" -> "new releases"
-            else -> null
-        }
-    }.joinToString(", ").replaceFirstChar { it.uppercase() }.ifBlank { null }
 }
 
 @Composable
@@ -483,7 +462,7 @@ class QuarryDiscoveryPlugin : Plugin {
         val connection by core.connection.collectAsStateWithLifecycle()
         val discovery = core.rememberEnabled(PhoneFeature.DISCOVERY)
         if (connection == null || !discovery) return
-        val off by core.discoveryOff.collectAsStateWithLifecycle()
+        val off by core.phone.sourcesOff.collectAsStateWithLifecycle()
         var data by remember { mutableStateOf<DiscoveryData?>(null) }
         var recommended by remember { mutableStateOf<List<SearchResultOut>?>(null) }
         LaunchedEffect(connection?.id, off) {
@@ -493,7 +472,7 @@ class QuarryDiscoveryPlugin : Plugin {
                         core.cachedDiscovery("charts") {
                             val sources = core.discoverySourcesFor("charts")
                             if (sources?.isEmpty() == true) emptyList()
-                            else core.musicApi.discoverCharts(java.util.Locale.getDefault().country.ifBlank { "ZZ" }, sources?.joinToString(",")).songs.take(20)
+                            else with(core) { core.musicApi.discoverCharts(java.util.Locale.getDefault().country.ifBlank { "ZZ" }, sources?.joinToString(",")).songs.onThisPhone().take(20) }
                         }
                     }.getOrDefault(emptyList())
                 }
@@ -503,7 +482,7 @@ class QuarryDiscoveryPlugin : Plugin {
                             val names = core.ctx.history.favouriteArtists(15)
                             val sources = core.discoverySourcesFor("releases")
                             if (names.isEmpty() || sources?.isEmpty() == true) emptyList()
-                            else core.musicApi.discoverNewReleases(names.joinToString(","), sources?.joinToString(",")).results.filter { it.inLibrary.isEmpty() }
+                            else with(core) { core.musicApi.discoverNewReleases(names.joinToString(","), sources?.joinToString(",")).results.filter { it.inLibrary.isEmpty() }.onThisPhone() }
                         }
                     }.getOrDefault(emptyList())
                 }

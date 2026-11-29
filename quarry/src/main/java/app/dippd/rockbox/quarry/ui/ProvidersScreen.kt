@@ -69,6 +69,8 @@ fun ProvidersScreen(onBack: () -> Unit) {
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
                 "Where online search looks. Each one sends your searches to the site named under it. " +
+                    (if (admin) "Turning one off here turns it off for everyone. " else "Only admins can turn these on or off for everyone. ") +
+                    "To choose which ones this phone uses, go to Settings › Quarry. " +
                     "More can be added to the server as plugins (see Quarry's docs/providers.md).",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
@@ -107,7 +109,7 @@ private fun ProviderCard(p: ProviderOut, admin: Boolean, onToggle: (Boolean) -> 
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = p.enabled, onCheckedChange = onToggle, enabled = admin)
+                if (admin) Switch(checked = p.enabled, onCheckedChange = onToggle)
             }
             if (p.description.isNotBlank()) Text(p.description, style = MaterialTheme.typography.bodyMedium)
             if (p.contacts.isNotBlank()) Text("Searches go to: ${p.contacts}", style = MaterialTheme.typography.bodySmall)

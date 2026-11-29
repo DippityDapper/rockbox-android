@@ -56,6 +56,7 @@ import app.dippd.rockbox.sdk.ui.Tag
 import app.dippd.rockbox.quarry.quarry
 import app.dippd.rockbox.sdk.ui.formatDuration
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,8 +77,9 @@ object InitialQuery {
 
 data class SearchUi(
     val query: String = "",
-        val providers: List<ProviderOut> = emptyList(),
-        val sources: Set<String> = emptySet(),
+    val providers: List<ProviderOut> = emptyList(),
+    val allOff: Boolean = false,
+    val sources: Set<String> = emptySet(),
     val kind: String = "song",
     val results: LoadState<SearchOut>? = null,
         val resolved: LoadState<ResolveOut>? = null,
@@ -87,13 +89,15 @@ class SearchViewModel(private val container: QuarryCore) : ViewModel() {
     private val _ui = MutableStateFlow(SearchUi())
     val ui: StateFlow<SearchUi> = _ui.asStateFlow()
     private var job: Job? = null
+    private val loaded = viewModelScope.async {
+        apiCall { container.musicApi.providers() }.getOrNull()?.onEach { providerNames[it.id] = it.name }
+    }
 
     init {
         viewModelScope.launch {
-            apiCall { container.musicApi.providers() }.onSuccess { list ->
-                list.forEach { providerNames[it.id] = it.name }
-                _ui.update { it.copy(providers = list) }
-            }
+            val all = loaded.await() ?: return@launch
+            val usable = all.filter { container.phone.usesProvider(it.id) }
+            _ui.update { it.copy(providers = usable, allOff = all.isNotEmpty() && usable.isEmpty()) }
         }
     }
 
@@ -125,7 +129,18 @@ class SearchViewModel(private val container: QuarryCore) : ViewModel() {
                 _ui.update { it.copy(resolved = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.message ?: "Failed") })) }
             } else {
                 _ui.update { it.copy(resolved = null, results = LoadState.Loading) }
-                val sources = ui.providers.map { it.id }.filter { it in ui.sources }.joinToString(",").ifEmpty { null }
+                val all = loaded.await()
+                val phoneOff = container.phone.searchOff.value
+                if (all == null && phoneOff.isNotEmpty()) {
+                    _ui.update { it.copy(results = LoadState.Error("Couldn't load the search providers")) }
+                    return@launch
+                }
+                val chosen = all.orEmpty().filter { it.id !in phoneOff && (ui.sources.isEmpty() || it.id in ui.sources) }
+                if (!all.isNullOrEmpty() && chosen.isEmpty()) {
+                    _ui.update { it.copy(results = null, allOff = true) }
+                    return@launch
+                }
+                val sources = if (ui.sources.isEmpty() && phoneOff.isEmpty()) null else chosen.joinToString(",") { it.id }
                 val r = apiCall { container.musicApi.search(q, sources, ui.kind) }
                 _ui.update { it.copy(results = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.message ?: "Failed") })) }
             }
@@ -190,6 +205,9 @@ fun SearchScreen(onDownload: (DownloadTarget) -> Unit, onBack: (() -> Unit)? = n
         val results = ui.results
         when {
             resolved != null -> ResolvedLink(resolved, vm, onDownload)
+            results == null && ui.allOff -> EmptyBox(
+                "Every search provider is off on this phone. Turn one on in Settings › Quarry.\nPasting or sharing a link still works.",
+            )
             results == null -> EmptyBox(
                 "Search ${ui.providers.joinToString { it.name }.ifEmpty { "online" }}, or paste a link.\nYou can also share a link to this app from apps like YouTube or SoundCloud.",
             )

@@ -153,6 +153,7 @@ class QuarryCore(val ctx: PluginContext) {
 
     val me = MutableStateFlow<MeOut?>(null)
     val features = MutableStateFlow<FeaturesOut?>(null)
+    val phone = PhoneSettings(ctx.settings)
 
     suspend fun refreshMe() {
         if (!hasService) {

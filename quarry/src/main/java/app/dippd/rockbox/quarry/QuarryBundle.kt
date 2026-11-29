@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.rockbox.quarry.api.ApiException
+import app.dippd.rockbox.quarry.api.ProviderOut
 import app.dippd.rockbox.quarry.api.QJson
 import app.dippd.rockbox.quarry.api.SearchResultOut
 import app.dippd.rockbox.quarry.api.apiCall
@@ -64,6 +65,7 @@ import app.dippd.rockbox.quarry.ui.ListenTogetherScreen
 import app.dippd.rockbox.quarry.ui.OnlineMixScreen
 import app.dippd.rockbox.quarry.ui.PeopleScreen
 import app.dippd.rockbox.quarry.ui.ProvidersScreen
+import app.dippd.rockbox.quarry.ui.providerNames
 import app.dippd.rockbox.quarry.ui.QuarrySetup
 import app.dippd.rockbox.quarry.ui.ResultRow
 import app.dippd.rockbox.quarry.ui.SearchScreen
@@ -101,6 +103,7 @@ import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.rockbox.sdk.ui.LinkRow
 import app.dippd.rockbox.sdk.ui.SectionTitle
 import app.dippd.rockbox.sdk.ui.SettingsHeader
+import app.dippd.rockbox.sdk.ui.SwitchRow
 import app.dippd.rockbox.sdk.ui.UrlImage
 import app.dippd.rockbox.sdk.vector
 import kotlinx.coroutines.async
@@ -156,7 +159,7 @@ class QuarryCorePlugin : Plugin {
             override val id = "lrclib"
             override val label = "LRCLIB (through Quarry)"
             override val priority = 50
-            override fun accepts(track: Track) = core.hasService && core.features.value?.lyricsFetch == true
+            override fun accepts(track: Track) = core.hasService && core.enabled(PhoneFeature.LYRICS)
 
             override suspend fun lyrics(track: Track): Lyrics? {
                 val out = core.musicApi.lyrics(track.id.key, track.artistLine.ifBlank { null }, track.title, track.album?.name, track.durationMs?.let { (it / 1000).toInt() })
@@ -175,7 +178,7 @@ class QuarryCorePlugin : Plugin {
                 return if (core.me.value != null) TaskResult(true, "Up to date") else TaskResult(false, "Couldn't reach Quarry")
             }
         })
-        registry.slot(Slot.SettingsPage(id = "quarry", title = "Quarry", summary = "Server switches, search providers and tools") { scope -> QuarrySettings(core, scope) })
+        registry.slot(Slot.SettingsPage(id = "quarry", title = "Quarry", summary = "What this phone uses, search providers, server switches and tools") { scope -> QuarrySettings(core, scope) })
         registry.slot(Slot.Screen(id = "features", title = "Server features") { scope, _ -> ServerFeaturesScreen(onBack = { scope.back() }, onProviders = { scope.ui.open("providers") }) })
         registry.slot(Slot.Screen(id = "providers", title = "Search providers") { scope, _ -> ProvidersScreen(onBack = { scope.back() }) })
     }
@@ -185,24 +188,90 @@ class QuarryCorePlugin : Plugin {
     private fun QuarrySettings(core: QuarryCore, scope: ScreenScope) {
         val connection by core.connection.collectAsStateWithLifecycle()
         val me by core.me.collectAsStateWithLifecycle()
+        val features by core.features.collectAsStateWithLifecycle()
+        val off by core.phone.off.collectAsStateWithLifecycle()
+        val searchOff by core.phone.searchOff.collectAsStateWithLifecycle()
+        val discoverySources by core.discoverySources.collectAsStateWithLifecycle()
+        val discoveryOff by core.discoveryOff.collectAsStateWithLifecycle()
+        var providers by remember { mutableStateOf<List<ProviderOut>?>(null) }
+        LaunchedEffect(connection?.id) {
+            if (connection == null || !core.hasService) return@LaunchedEffect
+            core.refreshMe()
+            providers = apiCall { core.musicApi.providers() }.getOrNull()
+            core.loadDiscoverySources()
+        }
         Scaffold(topBar = { TopAppBar(title = { Text("Quarry") }, navigationIcon = { BackButton({ scope.back() }) }) }) { padding ->
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
                 if (connection == null || !core.hasService) {
-                    Text(
-                        "Not signed in. Add a “Quarry (with Navidrome)” connection in Settings › Connections.",
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Note("Not signed in. Add a “Quarry (with Navidrome)” connection in Settings › Connections.")
                     return@Column
                 }
                 Text("${me?.user?.username ?: ""} · ${core.url().orEmpty().substringAfter("://")}", modifier = Modifier.padding(16.dp))
-                SettingsHeader("Server")
-                LinkRow("Server features", "Turn downloads, sources, tag cleanup and lookups on or off", Icons.Default.Tune) { scope.ui.open("features") }
-                LinkRow("Search providers", "Where online search looks", Icons.Default.Search) { scope.ui.open("providers") }
+
+                SettingsHeader("On this phone")
+                Note("These change only this phone. Your other phones and everyone else on the server keep their own choices.")
+                PhoneFeature.entries.forEach { feature ->
+                    val server = feature.onServer(features)
+                    SwitchRow(
+                        feature.title,
+                        server && feature !in off,
+                        { core.phone.set(feature, it) },
+                        when {
+                            server -> feature.summary
+                            core.isAdmin -> "Off on the server for everyone. Turn it on in Server features first."
+                            else -> "Off on the server for everyone. Only an admin can turn it on."
+                        },
+                        enabled = server,
+                    )
+                }
+
+                SettingsHeader("Search providers on this phone")
+                val list = providers
+                when {
+                    features?.downloadsEnabled == false -> Note("Online search and downloads are off on the server.")
+                    list == null -> Note("Loading…")
+                    list.isEmpty() -> Note("The server has no search providers turned on.")
+                    else -> {
+                        Note("Where online search looks from this phone. Links you paste or share still work.")
+                        list.forEach { p ->
+                            providerNames[p.id] = p.name
+                            SwitchRow(
+                                p.name,
+                                p.id !in searchOff,
+                                { core.phone.setProvider(p.id, it) },
+                                p.contacts.ifBlank { null }?.let { "Searches go to $it" } ?: p.description.ifBlank { null },
+                            )
+                        }
+                    }
+                }
+                Note("To remove online search and the Downloads tab from this phone completely, turn off “Quarry downloads” in Settings › Plugins.")
+
+                val sources = discoverySources.orEmpty()
+                if (PhoneFeature.DISCOVERY.onServer(features) && PhoneFeature.DISCOVERY !in off && sources.size >= 2) {
+                    SettingsHeader("Discovery sources on this phone")
+                    sources.forEach { s ->
+                        SwitchRow(s.name, s.id !in discoveryOff, { core.setDiscoverySource(s.id, it) }, discoveryKinds(s.discovers))
+                    }
+                }
+
+                SettingsHeader("For everyone on the server")
+                LinkRow(
+                    "Server features",
+                    if (core.isAdmin) "Downloads, providers, tag cleanup and lookups for everyone" else "What the server allows. Only admins can change these.",
+                    Icons.Default.Tune,
+                ) { scope.ui.open("features") }
+                if (core.isAdmin) {
+                    LinkRow("Search providers", "Which providers the server offers, and their settings", Icons.Default.Search) { scope.ui.open("providers") }
+                }
+
                 SettingsHeader("Tools")
-                LinkRow("Fixes inbox", "Review suggested tag fixes", Icons.Default.AutoFixHigh) { scope.ui.openPlugin("quarry-tools", "fixes") }
+                if (PhoneFeature.FIXES.onServer(features) && PhoneFeature.FIXES !in off) {
+                    LinkRow("Fixes inbox", "Review suggested tag fixes", Icons.Default.AutoFixHigh) { scope.ui.openPlugin("quarry-tools", "fixes") }
+                }
                 LinkRow("Smart playlists", "Playlists that fill themselves from rules", Icons.Default.Tune) { scope.ui.openPlugin("quarry-tools", "smart-playlist") }
-                LinkRow("Listen together", "Play in sync with friends", Icons.Default.Groups) { scope.ui.openPlugin("quarry-together", "together") }
+                if (PhoneFeature.TOGETHER !in off) {
+                    LinkRow("Listen together", "Play in sync with friends", Icons.Default.Groups) { scope.ui.openPlugin("quarry-together", "together") }
+                }
                 if (core.isAdmin) {
                     LinkRow("People", "Accounts for family and friends, and their libraries", Icons.Default.Group) { scope.ui.openPlugin("quarry-tools", "people") }
                     LinkRow("Admin", "yt-dlp updates, cookies, AI, service keys", Icons.Default.AdminPanelSettings) { scope.ui.openPlugin("quarry-tools", "admin") }
@@ -210,6 +279,25 @@ class QuarryCorePlugin : Plugin {
             }
         }
     }
+
+    private fun discoveryKinds(kinds: List<String>): String? = kinds.mapNotNull {
+        when (it) {
+            "similar" -> "similar songs"
+            "charts" -> "popular now"
+            "releases" -> "new releases"
+            else -> null
+        }
+    }.joinToString(", ").replaceFirstChar { it.uppercase() }.ifBlank { null }
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
 }
 
 class QuarryDownloadsPlugin : Plugin {
@@ -261,7 +349,7 @@ class QuarryDownloadsPlugin : Plugin {
                 label = "Upload to your server",
                 icon = Icons.Default.CloudUpload,
                 placements = setOf(Placement.SONG_MENU),
-                appliesTo = { it.id.source == "local" && core.hasService && core.features.value?.uploadsEnabled != false },
+                appliesTo = { it.id.source == "local" && core.hasService && core.enabled(PhoneFeature.UPLOADS) },
             ) { scope, items -> upload(core, scope.ui, items.filterIsInstance<Track>()) },
         )
     }
@@ -380,7 +468,7 @@ class QuarryDiscoveryPlugin : Plugin {
                 label = "Find similar songs online",
                 icon = Icons.Default.TravelExplore,
                 placements = setOf(Placement.SONG_MENU),
-                appliesTo = { core.hasService && core.features.value?.discoveryEnabled == true && it is Track },
+                appliesTo = { core.hasService && core.enabled(PhoneFeature.DISCOVERY) && it is Track },
             ) { scope, items ->
                 val t = items.filterIsInstance<Track>().firstOrNull() ?: return@Action
                 scope.ui.open("online-mix", args("title" to "Like “${t.title}”", "artist" to t.artistLine, "song" to t.title))
@@ -393,8 +481,8 @@ class QuarryDiscoveryPlugin : Plugin {
     @Composable
     private fun DiscoveryHome(core: QuarryCore, scope: SlotScope) {
         val connection by core.connection.collectAsStateWithLifecycle()
-        val features by core.features.collectAsStateWithLifecycle()
-        if (connection == null || features?.discoveryEnabled != true) return
+        val discovery = core.rememberEnabled(PhoneFeature.DISCOVERY)
+        if (connection == null || !discovery) return
         val off by core.discoveryOff.collectAsStateWithLifecycle()
         var data by remember { mutableStateOf<DiscoveryData?>(null) }
         var recommended by remember { mutableStateOf<List<SearchResultOut>?>(null) }
@@ -503,7 +591,7 @@ class QuarryTogetherPlugin : Plugin {
                 label = "Listen together",
                 icon = Icons.Default.Groups,
                 placements = setOf(Placement.NOW_PLAYING),
-                appliesTo = { core.hasService },
+                appliesTo = { core.hasService && core.enabled(PhoneFeature.TOGETHER) },
             ) { scope, _ -> scope.ui.open("together") },
         )
     }
@@ -545,7 +633,7 @@ class QuarryToolsPlugin : Plugin {
                 label = "Suggest fixes",
                 icon = Icons.Default.AutoFixHigh,
                 placements = setOf(Placement.SONG_MENU),
-                appliesTo = { isNavidrome(it) && core.features.value?.fixesEnabled != false },
+                appliesTo = { isNavidrome(it) && core.enabled(PhoneFeature.FIXES) },
             ) { scope, items ->
                 val t = items.first()
                 scope.ui.showMessage("Looking for fixes…")

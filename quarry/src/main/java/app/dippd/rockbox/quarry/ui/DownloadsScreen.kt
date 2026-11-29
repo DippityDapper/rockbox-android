@@ -53,6 +53,8 @@ import app.dippd.rockbox.quarry.ui.MessageQueue
 import app.dippd.rockbox.quarry.ui.ShowMessages
 import app.dippd.rockbox.sdk.ui.Tag
 import app.dippd.rockbox.quarry.quarry
+import app.dippd.rockbox.quarry.PhoneFeature
+import app.dippd.rockbox.quarry.rememberEnabled
 import app.dippd.rockbox.sdk.ui.formatBytes
 import app.dippd.rockbox.sdk.ui.formatDuration
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -172,6 +174,7 @@ fun DownloadsScreen(onOpenSuggestion: (String) -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val live by vm.live.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
+    val fixes = container.rememberEnabled(PhoneFeature.FIXES)
     ShowMessages(vm.messages)
 
     val context = LocalContext.current
@@ -207,9 +210,9 @@ fun DownloadsScreen(onOpenSuggestion: (String) -> Unit) {
             ui.jobs.isEmpty() -> EmptyBox("No downloads yet. Find something in Search.")
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 items(ui.jobs, key = { it.id }) { job ->
-                    JobRow(job, vm, onOpenSuggestion, saved, { save(it) })
+                    JobRow(job, vm, onOpenSuggestion.takeIf { fixes }, saved, { save(it) })
                     ui.children[job.id]?.forEach { child ->
-                        Row(Modifier.padding(start = 24.dp)) { JobRow(child, vm, onOpenSuggestion, saved, { save(it) }) }
+                        Row(Modifier.padding(start = 24.dp)) { JobRow(child, vm, onOpenSuggestion.takeIf { fixes }, saved, { save(it) }) }
                     }
                     HorizontalDivider()
                 }
@@ -219,7 +222,7 @@ fun DownloadsScreen(onOpenSuggestion: (String) -> Unit) {
 }
 
 @Composable
-private fun JobRow(job: JobOut, vm: DownloadsViewModel, onOpenSuggestion: (String) -> Unit, saved: Map<String, String>, save: (JobOut) -> Unit) {
+private fun JobRow(job: JobOut, vm: DownloadsViewModel, onOpenSuggestion: ((String) -> Unit)?, saved: Map<String, String>, save: (JobOut) -> Unit) {
     val playable = job.status == "done" && job.navidromeSongId != null
     Column(
         Modifier
@@ -252,7 +255,7 @@ private fun JobRow(job: JobOut, vm: DownloadsViewModel, onOpenSuggestion: (Strin
         job.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (job.suggestionsPending > 0 && job.suggestionId != null) {
+            if (onOpenSuggestion != null && job.suggestionsPending > 0 && job.suggestionId != null) {
                 AssistChip(onClick = { onOpenSuggestion(job.suggestionId) }, label = { Text("${job.suggestionsPending} fixes suggested") })
             }
             if (job.isActive) TextButton(onClick = { vm.cancel(job) }) { Text("Cancel") }

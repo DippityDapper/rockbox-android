@@ -80,13 +80,14 @@ fun ServerFeaturesScreen(onBack: () -> Unit, onProviders: () -> Unit) {
                 return@Column
             }
             Text(
-                (if (admin) "These apply to everyone using this server." else "Only admins can change these.") +
-                    " Things that ask outside services about your music are off unless turned on here.",
+                (if (admin) "These apply to everyone using this server." else "This is what the server allows for everyone. Only admins can change it.") +
+                    " Things that ask outside services about your music are off unless turned on here." +
+                    " To turn something off on just this phone, use Settings › Quarry › On this phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
             SettingsHeader("Getting music")
-            SwitchRow("Downloads", f.downloadsEnabled, { patch(FeaturesPatch(downloadsEnabled = it)) }, "Search and download into your library", admin)
+            ServerRow("Downloads", f.downloadsEnabled, { patch(FeaturesPatch(downloadsEnabled = it)) }, "Search and download into your library", admin)
             LinkRow(
                 "Search providers",
                 "${f.sourcesEnabled.size} of ${f.sourcesAvailable.size} on: " +
@@ -94,26 +95,26 @@ fun ServerFeaturesScreen(onBack: () -> Unit, onProviders: () -> Unit) {
                 Icons.Default.Search,
                 onProviders,
             )
-            SwitchRow("Uploads", f.uploadsEnabled, { patch(FeaturesPatch(uploadsEnabled = it)) }, "Upload files from a phone", admin)
+            ServerRow("Uploads", f.uploadsEnabled, { patch(FeaturesPatch(uploadsEnabled = it)) }, "Upload files from a phone", admin)
 
             SettingsHeader("Tags of new downloads")
-            ChoiceRow(
-                "Tag cleanup",
-                listOf("off" to "Off: keep what the site says", "basic" to "Basic: clean up titles (local rules)", "full" to "Full: also look up album, year and track number"),
-                f.tagCleanup,
-                enabled = admin,
-            ) { patch(FeaturesPatch(tagCleanup = it)) }
-            SwitchRow("YouTube Music lookups", f.catalogLookups, { patch(FeaturesPatch(catalogLookups = it)) },
+            val cleanup = listOf("off" to "Off: keep what the site says", "basic" to "Basic: clean up titles (local rules)", "full" to "Full: also look up album, year and track number")
+            if (admin) {
+                ChoiceRow("Tag cleanup", cleanup, f.tagCleanup) { patch(FeaturesPatch(tagCleanup = it)) }
+            } else {
+                ListItem(headlineContent = { Text("Tag cleanup") }, supportingContent = { Text(cleanup.firstOrNull { it.first == f.tagCleanup }?.second ?: f.tagCleanup) })
+            }
+            ServerRow("YouTube Music lookups", f.catalogLookups, { patch(FeaturesPatch(catalogLookups = it)) },
                 "Album, year, track number and cover for \"Full\" cleanup and fixes. Sends song titles to YouTube Music.", admin)
-            SwitchRow("Fixes inbox", f.fixesEnabled, { patch(FeaturesPatch(fixesEnabled = it)) }, "Suggested tag fixes you review before anything changes", admin)
+            ServerRow("Fixes inbox", f.fixesEnabled, { patch(FeaturesPatch(fixesEnabled = it)) }, "Suggested tag fixes you review before anything changes", admin)
             ListItem(
                 headlineContent = { Text("AI help") },
                 supportingContent = { Text(if (f.aiMode == "off") "Off (set up in Admin → AI)" else "On: ${f.aiMode.replace('_', ' ')}") },
             )
 
             SettingsHeader("Online extras")
-            SwitchRow("Lyrics from LRCLIB", f.lyricsFetch, { patch(FeaturesPatch(lyricsFetch = it)) }, "For songs without lyrics. Sends titles to lrclib.net.", admin)
-            SwitchRow("Discovery", f.discoveryEnabled, { patch(FeaturesPatch(discoveryEnabled = it)) }, "Radio, mixes and new releases using YouTube Music", admin)
+            ServerRow("Lyrics from LRCLIB", f.lyricsFetch, { patch(FeaturesPatch(lyricsFetch = it)) }, "For songs without lyrics. Sends titles to lrclib.net.", admin)
+            ServerRow("Discovery", f.discoveryEnabled, { patch(FeaturesPatch(discoveryEnabled = it)) }, "Radio, mixes and new releases using YouTube Music", admin)
             Text("Quarry ${f.version}" + (if (f.serverName != "Quarry" && f.serverName.isNotBlank()) " · ${f.serverName}" else ""), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
         }
     }
@@ -124,4 +125,17 @@ fun sourceName(source: String) = when (source) {
     "youtube" -> "YouTube"
     "soundcloud" -> "SoundCloud"
     else -> source
+}
+
+@Composable
+private fun ServerRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, summary: String, admin: Boolean) {
+    if (admin) {
+        SwitchRow(title, checked, onChange, summary)
+        return
+    }
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(summary) },
+        trailingContent = { Text(if (checked) "On" else "Off", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+    )
 }

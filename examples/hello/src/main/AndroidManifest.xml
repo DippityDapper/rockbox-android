@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/ic_hello"
+        android:label="@string/plugin_name">
+
+        <meta-data android:name="rockbox.entry" android:value="app.dippd.rockbox.hello.HelloPlugin" />
+        <meta-data android:name="rockbox.sdk.major" android:value="${rockboxSdkMajor}" />
+        <meta-data android:name="rockbox.sdk.minor" android:value="${rockboxSdkMinor}" />
+
+        <activity
+            android:name=".OpenInRockbox"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="app.dippd.rockbox.PLUGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -1,0 +1,170 @@
+# How Rockbox is built
+
+Rockbox is a music player for the phone. On its own it plays the music already on the phone. Everything else comes from **plugins**: servers to stream from, ways to get new music, recommendations, lyrics, scrobbling and sync. A plugin is a separate Android app that Rockbox finds, checks and loads. The plugins that ship inside Rockbox (Navidrome and Mixes) follow exactly the same rules and use only the public SDK.
+
+This page is for people working on Rockbox itself. If you want to write a plugin, start with [the plugin guide](plugin-guide.md).
+
+## Modules
+
+```
+sdk/                 public plugin API and UI kit (package app.dippd.rockbox.sdk)
+sdk-okhttp/          gives plugins Rockbox's OkHttp client (the only place OkHttp types appear)
+app/                 Rockbox: the player, the core screens and the plugin host
+plugins/navidrome/   built-in: Navidrome and Subsonic servers
+plugins/mixes/       built-in: mixes and topics from your play history
+quarry/              separate app app.dippd.rockbox.quarry: five plugins for the Quarry server
+examples/hello/      test plugin used to check the loader (trust, newer SDK, crashes)
+plugin-template/     standalone Gradle project to start a new plugin from
+docs/                this folder
+```
+
+The root `build.gradle.kts` enforces the plugin rules at build time:
+
+- Every plugin module (`plugins/*`, `examples/*`, `quarry`) may depend only on `:sdk` and `:sdk-okhttp` among the project's modules.
+- Built-in plugins may add only Retrofit as an outside library, because Rockbox carries it for them.
+- No plugin source file may import `app.dippd.music.*`. At runtime the plugin class loader refuses those classes too.
+
+## Inside the app
+
+```
+app/src/main/java/app/dippd/music/
+  MusicApp.kt          startup order: crash guard, backup, container, migration, plugins, workers
+  AppContainer.kt      every long-lived object, created once in dependency order
+  plugins/             finding, trusting, loading and guarding plugins
+  connections/         saved connections, per-plugin settings and encrypted secrets
+  library/             LibraryService (routes to sources), phone music, local playlists, lyrics chain, artwork provider
+  player/              playback service, queue, stream resolving, play reporting, Android Auto tree
+  offline/             downloads, keep-downloaded rules, saved lyrics
+  sync/                the Sync screen's tasks and scheduled plugin work
+  data/                Room database, preferences, Keystore, migration from the old app
+  ui/                  Compose screens by area
+  widget/              home-screen widget and quick-settings tile
+```
+
+### Items and ids
+
+Everything Rockbox shows is an `Item`: a `Track` or a `Collection` (album, artist, playlist, genre or folder). Each item has an `ItemId` in the form `kind:source:connection:key`. Some examples:
+
+| Id | Meaning |
+|---|---|
+| `t:local:device:4211` | a song on the phone (its MediaStore id) |
+| `t:navidrome:4d86…:rvMiow` | a song on a Navidrome connection |
+| `pl:rockbox:local:7` | a playlist kept on the phone |
+| `f:navidrome:4d86…:liked` | the liked songs of a connection |
+
+`source` names the `LibrarySource` that owns the item. `LibraryService` routes every browse, search, stream, like and playlist edit to that source, so the rest of the app never knows which plugin it is talking to.
+
+### Playback
+
+Queue items carry `rbtrack:<ItemId>` URIs. `StreamResolver` turns each one into something playable at the moment it plays:
+
+1. the downloaded file, if there is one;
+2. the MediaStore file for phone music;
+3. otherwise the source's `stream()` answer, with its headers and cache key.
+
+Before it asks a source, it waits for the plugins to finish loading. That matters on a cold start from Android Auto or a widget. Previews of songs that aren't in any library use `rbpreview:<token>` URIs, which point at a request the plugin registered.
+
+Artwork is served by one content provider, `${applicationId}.art`. It returns the saved cover if there is one, then a cached copy, then the source's `artwork()` answer. Lists, the player, the notification and Android Auto all use it.
+
+Each play goes to every `PlayListener`, for example the Navidrome scrobbler. A delivery that fails is kept in the `play_deliveries` table and retried later. Previews are never recorded or sent.
+
+Shuffle reorders the queue itself, so the queue always shows the real play order. ExoPlayer's own shuffle order is never used: `ShufflingPlayer` wraps the player for the media session and gives ExoPlayer an unshuffled order.
+
+- **Turning shuffle on.** The current song moves to the top and every other song is shuffled after it. `QueueOrder` remembers each song's place in the original order.
+- **While shuffled.** **Play next** puts songs right after the current one, and **Add to queue** puts them at the end. Removing and dragging songs work as usual.
+- **Turning shuffle off.** Everything goes back to the original order, and playback stays on the current song. Songs added with Play next come right after the song that was playing when they were added; songs added to the queue go at the end.
+- **Saving.** The saved queue keeps both orders, so shuffle can still be undone after a restart.
+
+### Offline
+
+- Downloads work for any source that answers `download()`.
+- Keep-downloaded rules (liked songs, playlists, newest and so on) follow library changes. When a plugin calls `library.changed(id)`, the rule is checked again right away.
+- Covers and lyrics are saved next to each download.
+- A downloaded song still plays after its plugin is removed.
+
+"Can play now" is generic: the song is on the phone, or its connection is reachable and offline mode is off.
+
+### Listening history
+
+`ListeningHistory` combines the listening stats of every connected server whose source reports `Capability.STATS` with the plays, likes and music on the phone. The person picks the sources under **Settings → Listening history**; new servers count by default.
+
+- While scrobbling is on, a song's plays are the larger of the server's and the phone's counts, since the phone's plays were also sent to the server. When it's off, the counts are added.
+- Plugins read the result through `History.listening()`. Made for you and Quarry's discovery both use it.
+- The result is cached for two minutes.
+
+### Lyrics
+
+`LyricsService` checks these in order:
+
+1. lyrics saved with a download;
+2. for phone music, lyrics in the song file's own tags (ID3 `USLT`, Vorbis `LYRICS`, MP4 `©lyr`), read with media3-inspector;
+3. the providers that plugins register, by priority (lowest number first).
+
+Offline, only saved lyrics and lyrics in the song file are used. A saved "no lyrics" is checked again online. A network failure is never saved as "no lyrics".
+
+### Sync
+
+The Sync screen lists Rockbox's own keep-downloaded rules, a "Song details" step and every plugin's `SyncTask`. Song details asks each source for the songs Rockbox has saved copies of (downloads, history, phone playlists and likes) and updates the stored names, artists, albums and covers when they changed on the server. It also runs after the background keep-downloaded check. Each one has its own **Sync now** button, and there is also a **Sync everything** button.
+
+A task with a `Schedule` runs as periodic WorkManager work named `p:<plugin>:<task>`, through one generic worker. Plugins never touch WorkManager themselves.
+
+## The plugin host
+
+- **Finding plugins.** Rockbox asks the package manager for apps with an activity for the intent action `app.dippd.rockbox.PLUGIN`. It reads the metadata `rockbox.entry` (a `Plugin` or `PluginBundle` class) and `rockbox.sdk.major` / `rockbox.sdk.minor`. A package watcher reloads plugins when an app is installed, updated or removed.
+- **Version check.** The plugin must use the same SDK major, and a minor no newer than Rockbox's. A plugin that fails this check is listed as needing a newer Rockbox.
+- **Trust.** Rockbox compares the SHA-256 of the plugin's signing certificate with its own.
+  - A plugin signed with the same key is trusted automatically.
+  - Any other plugin stays off until you tap Trust. The Trust dialog shows the fingerprint and what the plugin says it does.
+  - If the key changes, the plugin becomes untrusted again.
+- **Class loading.** Each plugin gets its own `PluginClassLoader`:
+  - `app.dippd.music.*` is always refused.
+  - The SDK and the shared libraries (Kotlin, coroutines, serialization, AndroidX and Compose, Coil, OkHttp and Okio) come from Rockbox.
+  - Everything else comes from the plugin's APK.
+- **Resources.** A plugin's strings and drawables load from its own APK. `LocalPluginResources` is set around its composables, so `pluginString` and `pluginVector` find them. Plugin UI always uses Rockbox's theme.
+- **Requirements.** A plugin can name other plugins in `PluginInfo.requires`. It loads only when they are on.
+- **Guarding.**
+  - Every call into a plugin runs under `guarded()` with a time limit: 60 seconds by default, and 60 seconds for song actions.
+  - Crashes are traced to a plugin by the classes its loader defined. Two crashes within 24 hours turn that plugin off.
+  - If Rockbox crashes twice within 30 seconds of starting, and neither crash can be traced to a plugin, the next start is in safe mode. In safe mode only built-ins run. You can also start safe mode by hand from the Plugins screen.
+- **Contributions.** What a plugin registers is kept per plugin. When the plugin is turned off, updated or removed, its screens, sections, actions and workers disappear together.
+
+Plugins run inside Rockbox's process. They have Rockbox's Android permissions and can reach anything Rockbox can, which is why the Trust step exists.
+
+## Storage
+
+| What | Where |
+|---|---|
+| Connections | `files/connections.json`, owned by Rockbox |
+| A connection's secrets | the owning plugin's encrypted store, under `connection.<id>` |
+| Plugin settings | `shared_prefs/settings.<id>.xml` |
+| Plugin secrets | `shared_prefs/secrets.<id>.xml`, encrypted with the Keystore key `plugin.<id>` |
+| Plugin files | `files/plugins/<id>/` and `cache/plugins/<id>/` |
+| Room database | `music.db` (v2): plays, downloads, keep rules, local playlists and likes, pending play deliveries |
+| Queue | `files/queue.json` |
+
+## Upgrading from the old app
+
+On the first start after the upgrade, before anything else opens the data:
+
+1. **Backup.** `LegacyData.backupBeforeOpen` copies the v1 database, the DataStore files, the queue files and the shared preferences to `files/backup-v1/`.
+2. **Database.** `Migration1To2` converts the old tables: plays and downloads are re-keyed to the new track ids, and smart-download rules become keep rules.
+3. **Profiles.** `LegacyData.migrate` turns each old profile into a Navidrome connection with the same id. A profile with Quarry also gets a linked Quarry connection. The saved queue is converted, and the old WorkManager jobs are cancelled.
+
+Downloaded files and saved lyrics stay where they were.
+
+## Tests
+
+```sh
+./gradlew testDebugUnitTest
+./gradlew :app:lintDebug
+```
+
+The unit tests cover:
+
+- the loader's rules (shared and refused classes, versions);
+- item ids;
+- the data migration and queue conversion;
+- the lyrics chain;
+- Navidrome mapping and auth;
+- the recommender;
+- the Quarry API code.

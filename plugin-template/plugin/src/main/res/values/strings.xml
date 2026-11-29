@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_name">Example plugin for Rockbox</string>
+    <string name="nav_label">Example</string>
+    <string name="screen_title">Example</string>
+    <string name="home_title">From the example plugin</string>
+    <string name="liked_count">You have played %1$d different songs on this phone.</string>
+    <string name="action_label">Show the title</string>
+    <string name="sync_label">Example sync</string>
+    <string name="sync_summary">Counts the songs in your play history.</string>
+    <string name="settings_title">Example plugin</string>
+    <string name="greeting_setting">Greet me on Home</string>
+</resources>

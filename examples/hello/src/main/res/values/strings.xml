@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_name">Hello for Rockbox</string>
+    <string name="tab_label">Hello</string>
+    <string name="screen_title">Hello from a plugin</string>
+    <string name="screen_intro">This screen lives in a separate app and is drawn inside Rockbox.</string>
+    <string name="counter">Tapped %1$d times</string>
+    <string name="sent_title">Songs sent here</string>
+    <string name="nothing_sent">Nothing yet. Use “Send to Hello” in a song\'s menu.</string>
+    <string name="send_action">Send to Hello</string>
+    <string name="sent_message">Sent “%1$s” to Hello</string>
+    <string name="home_title">From Hello</string>
+    <string name="home_body">Songs sent so far: %1$d</string>
+    <string name="open">Open Hello</string>
+    <string name="play_next">Play next</string>
+    <string name="crash">Crash on purpose</string>
+    <string name="tap">Tap</string>
+    <string name="search_label">Hello search</string>
+    <string name="search_subtitle">A made-up result from the Hello plugin</string>
+</resources>

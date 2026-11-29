@@ -1,0 +1,23 @@
+Rockbox is a free, open-source music player for your own music server (Navidrome and other Subsonic-compatible servers). No subscription, no ads, no tracking: it only talks to the servers you add.
+
+<b>Playing</b>
+* Background playback, lock screen, Bluetooth and Android Auto (browse and voice)
+* Queue with play next, reorder, shuffle and repeat, saved across restarts
+* Fades between songs, ReplayGain, equalizer, skip silence, sleep timer
+* Synced lyrics
+* Streaming quality per network, transcoding, stream cache
+* Home-screen widget and quick-settings tile
+
+<b>Library and offline</b>
+* Mixes, recently added, most played, liked songs, ratings, genres, artist pages
+* Playlists and smart playlists
+* Download songs, albums and playlists; "keep downloaded" rules; offline mode
+* Music files on the phone too
+* Several servers and accounts
+
+<b>Discovery and social</b>
+* Song and artist radio and daily mixes built from your own library and history
+* Listening stats, kept on the phone
+* With Quarry, its optional companion server: listen together, share links, accounts for family and friends, downloading new music into your library, and more
+
+Your password is used once to sign in and never stored.

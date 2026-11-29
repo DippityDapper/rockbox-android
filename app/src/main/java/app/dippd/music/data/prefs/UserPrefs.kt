@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.dippd.music.data.AppJson
+import app.dippd.music.library.SongSort
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +53,9 @@ data class Prefs(
     val equalizerPreset: Int = -1,
     val equalizerBands: List<Int> = emptyList(),
     val bassBoost: Int = 0,
+
+    val songSort: SongSort = SongSort.TITLE,
+    val songSortReversed: Boolean = false,
 )
 
 class UserPrefs(private val context: Context, scope: CoroutineScope) {

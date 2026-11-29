@@ -150,7 +150,7 @@ fun LibraryScreen(onSettings: () -> Unit) {
                 tabs.forEach { tab -> Tab(selected = tab == selected, onClick = { selectedKey = tab.key }, text = { Text(tab.title) }) }
             }
             when (val t = selected) {
-                is LibraryTab.Folder -> FolderTab(t.folder.id)
+                is LibraryTab.Folder -> if (t.folder.id.key == Folders.SONGS) SongsTab(t.folder.id) else FolderTab(t.folder.id)
                 LibraryTab.Playlists -> PlaylistsTab()
                 LibraryTab.Downloaded -> DownloadedTab()
                 LibraryTab.OnDevice -> OnDeviceTab()

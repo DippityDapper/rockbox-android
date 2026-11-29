@@ -5,6 +5,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +30,11 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleShare(intent)
         container.player.connect()
         askForNotifications()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.updates.confirmPrompts.collect { prompt -> runCatching { startActivity(prompt) } }
+            }
+        }
         val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(Motion, lifecycle)
         setContent(parent = recomposer) {
             val prefs by container.prefs.prefs.collectAsStateWithLifecycle()
@@ -44,6 +53,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         systemAnimations = Motion.systemAllows(this)
+        container.updates.onAppResumed()
     }
 
     override fun onStart() {
@@ -71,10 +81,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        container.updates.onReopened()
         handleShare(intent)
     }
 
     private fun handleShare(intent: Intent?) {
+        intent?.getStringExtra(app.dippd.music.updates.SelfUpdatedReceiver.EXTRA_UPDATED)?.let { version ->
+            intent.removeExtra(app.dippd.music.updates.SelfUpdatedReceiver.EXTRA_UPDATED)
+            container.plugins.emit(app.dippd.music.plugins.HostEvent.Message("${BuildConfig.APP_NAME} was updated to $version"))
+        }
         if (intent?.getBooleanExtra(app.dippd.music.data.Notifications.EXTRA_OPEN_UPDATES, false) == true) {
             container.openUpdates.value = true
             return

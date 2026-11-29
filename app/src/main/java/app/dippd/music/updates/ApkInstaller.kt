@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
 import app.dippd.music.BuildConfig
+import app.dippd.music.MainActivity
 import app.dippd.music.MusicApp
 import app.dippd.music.data.Notifications
 import java.io.File
@@ -49,6 +50,16 @@ object ApkInstaller {
             runCatching { installer.abandonSession(id) }
             throw e
         }
+    }
+
+    fun deliver(context: Context, intent: Intent) {
+        if (intent.action != ACTION_RESULT) return
+        val target = intent.getStringExtra(EXTRA_TARGET) ?: return
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        val confirm = if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) else null
+        (context.applicationContext as MusicApp).container.updates.onInstallResult(target, sessionId, status, message, confirm)
     }
 
     fun problemWith(context: Context, file: File, packageName: String): String? {
@@ -105,13 +116,7 @@ object ApkInstaller {
 
 class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ApkInstaller.ACTION_RESULT) return
-        val target = intent.getStringExtra(ApkInstaller.EXTRA_TARGET) ?: return
-        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-        val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
-        val confirm = if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) else null
-        (context.applicationContext as MusicApp).container.updates.onInstallResult(target, sessionId, status, message, confirm)
+        ApkInstaller.deliver(context, intent)
     }
 }
 
@@ -119,16 +124,42 @@ class SelfUpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val store = UpdateStore(context)
-        if (store.takeSelfUpdate() == null) return
+        val update = store.takeSelfUpdate() ?: return
         store.setNeedsTap(context.packageName, false)
         val waiting = store.anyNeedsTap()
         if (waiting) Notifications.cancel(context, Notifications.ID_UPDATES_READY)
-        Notifications.showUpdate(
+        val reopen = update.reopen && System.currentTimeMillis() - update.at < REOPEN_WINDOW_MS && Build.VERSION.SDK_INT > 30
+        if (!reopen) return notifyUpdated(context, waiting)
+        val open = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_UPDATED, BuildConfig.VERSION_NAME)
+            .putExtra(Notifications.EXTRA_OPEN_UPDATES, waiting)
+        runCatching { context.startActivity(open) }
+        val pending = goAsync()
+        Thread {
+            try {
+                val container = (context.applicationContext as MusicApp).container
+                val until = System.currentTimeMillis() + OPEN_WAIT_MS
+                while (!container.inForeground && System.currentTimeMillis() < until) Thread.sleep(200)
+                if (!container.inForeground) notifyUpdated(context, waiting)
+            } finally {
+                pending.finish()
+            }
+        }.start()
+    }
+
+    private fun notifyUpdated(context: Context, waiting: Boolean) {
+        Notifications.showUpdated(
             context,
-            Notifications.ID_SELF_UPDATED,
             "${BuildConfig.APP_NAME} was updated",
             "Now on version ${BuildConfig.VERSION_NAME}." + if (waiting) " Another update is ready: tap to finish it." else " Tap to open it.",
-            if (waiting) Notifications.openUpdates(context) else null,
+            Notifications.openUpdated(context, BuildConfig.VERSION_NAME, waiting),
         )
+    }
+
+    companion object {
+        const val EXTRA_UPDATED = "updated_to"
+        private const val REOPEN_WINDOW_MS = 10 * 60_000L
+        private const val OPEN_WAIT_MS = 4_000L
     }
 }

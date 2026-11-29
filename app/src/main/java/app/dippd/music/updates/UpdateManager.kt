@@ -24,8 +24,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -54,6 +58,7 @@ sealed interface UpdatePhase {
     data object Idle : UpdatePhase
     data class Downloading(val percent: Int?) : UpdatePhase
     data object Installing : UpdatePhase
+    data object Confirming : UpdatePhase
     data object WaitingForYou : UpdatePhase
     data class Failed(val message: String) : UpdatePhase
 }
@@ -74,7 +79,7 @@ data class UpdateItem(
     val needsTap: Boolean = false,
 ) {
     val canUpdate: Boolean get() = latest != null && blocked == null && source != null
-    val busy: Boolean get() = phase is UpdatePhase.Downloading || phase == UpdatePhase.Installing || phase == UpdatePhase.WaitingForYou
+    val busy: Boolean get() = phase is UpdatePhase.Downloading || phase == UpdatePhase.Installing || phase == UpdatePhase.Confirming || phase == UpdatePhase.WaitingForYou
     val checkable: Boolean get() = source != null && blocked == null
 }
 
@@ -112,6 +117,10 @@ class UpdateManager(
     private val results = ConcurrentHashMap<String, CompletableDeferred<Int>>()
     private val dontWait = ConcurrentHashMap.newKeySet<String>()
     private val confirmations = ConcurrentHashMap<String, Intent>()
+    private val sessions = ConcurrentHashMap<String, Int>()
+    private val reshown = ConcurrentHashMap.newKeySet<String>()
+    private val prompts = Channel<Intent>(Channel.BUFFERED)
+    val confirmPrompts: Flow<Intent> = prompts.receiveAsFlow()
 
     init {
         scope.launch { host.entries.collect { refresh() } }
@@ -217,7 +226,39 @@ class UpdateManager(
 
     fun confirm(packageName: String): Boolean {
         val intent = confirmations[packageName] ?: return false
-        return runCatching { app.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        if (!sessionPending(packageName)) {
+            setPhase(packageName, UpdatePhase.Installing)
+            return false
+        }
+        val shown = inForeground() && prompts.trySend(inScreen(intent)).isSuccess
+        if (shown) setPhase(packageName, UpdatePhase.Confirming)
+        return shown
+    }
+
+    fun onReopened() {
+        state.value.items.filter { it.phase == UpdatePhase.Confirming }.forEach { item ->
+            val prompt = confirmations[item.packageName] ?: return@forEach
+            if (sessionPending(item.packageName) && prompts.trySend(inScreen(prompt)).isSuccess) reshown += item.packageName
+        }
+    }
+
+    fun onAppResumed() {
+        val answered = state.value.items.filter { it.phase == UpdatePhase.Confirming && !reshown.remove(it.packageName) }
+        answered.forEach { item ->
+            setPhase(item.packageName, UpdatePhase.Installing)
+            scope.launch {
+                delay(UNANSWERED_MS)
+                if (state.value.item(item.packageName)?.phase == UpdatePhase.Installing && sessionPending(item.packageName)) {
+                    setPhase(item.packageName, UpdatePhase.WaitingForYou)
+                }
+            }
+        }
+        if (answered.isEmpty()) refresh()
+    }
+
+    private fun sessionPending(packageName: String): Boolean {
+        val id = sessions[packageName] ?: return false
+        return runCatching { app.packageManager.packageInstaller.getSessionInfo(id) }.getOrNull() != null
     }
 
     fun onInstallResult(packageName: String, sessionId: Int, status: Int, message: String?, confirm: Intent?) {
@@ -228,10 +269,11 @@ class UpdateManager(
                 setPhase(packageName, UpdatePhase.Idle)
                 results.remove(packageName)?.complete(status)
             } else {
-                setPhase(packageName, UpdatePhase.WaitingForYou)
-                if (confirm != null) askToConfirm(packageName, confirm)
+                sessions[packageName] = sessionId
+                if (confirm != null) askToConfirm(packageName, confirm) else setPhase(packageName, UpdatePhase.WaitingForYou)
             }
             PackageInstaller.STATUS_SUCCESS -> {
+                sessions.remove(packageName)
                 confirmations.remove(packageName)
                 Notifications.cancel(app, Notifications.updateId(packageName))
                 store.setLatest(packageName, null)
@@ -240,6 +282,7 @@ class UpdateManager(
                 results.remove(packageName)?.complete(status)
             }
             else -> {
+                sessions.remove(packageName)
                 confirmations.remove(packageName)
                 Notifications.cancel(app, Notifications.updateId(packageName))
                 if (packageName == app.packageName) store.takeSelfUpdate()
@@ -283,7 +326,7 @@ class UpdateManager(
             val result = CompletableDeferred<Int>()
             results[packageName] = result
             if (waitForYou) dontWait.remove(packageName) else dontWait.add(packageName)
-            if (item.kind == UpdateKind.APP) store.markSelfUpdate(latest.version)
+            if (item.kind == UpdateKind.APP) store.markSelfUpdate(latest.version, reopen = waitForYou)
             withContext(Dispatchers.IO) { ApkInstaller.install(app, file, packageName) }
             val status = withTimeoutOrNull(INSTALL_WAIT_MS) { result.await() }
             status == PackageInstaller.STATUS_SUCCESS
@@ -342,7 +385,11 @@ class UpdateManager(
         confirmations[packageName] = confirm
         val item = state.value.item(packageName)
         val name = item?.name ?: packageName
-        if (inForeground() && runCatching { app.startActivity(Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        if (inForeground() && prompts.trySend(inScreen(confirm)).isSuccess) {
+            setPhase(packageName, UpdatePhase.Confirming)
+            return
+        }
+        setPhase(packageName, UpdatePhase.WaitingForYou)
         val open = PendingIntent.getActivity(
             app,
             packageName.hashCode(),
@@ -352,6 +399,8 @@ class UpdateManager(
         val version = item?.latest?.version?.let { " $it" }.orEmpty()
         Notifications.showUpdate(app, Notifications.updateId(packageName), "Update $name$version", "Tap to finish installing the update.", open)
     }
+
+    private fun inScreen(confirm: Intent): Intent = Intent(confirm).apply { flags = flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv() }
 
     private fun setPhase(packageName: String, phase: UpdatePhase) {
         phases.update { if (phase == UpdatePhase.Idle) it - packageName else it + (packageName to phase) }
@@ -402,8 +451,11 @@ class UpdateManager(
         private const val TOLD_GAP_MS = 60_000L
         private const val STALE_MS = 12 * 60 * 60_000L
         private const val INSTALL_WAIT_MS = 10 * 60_000L
+        private const val UNANSWERED_MS = 45_000L
     }
 }
+
+data class SelfUpdate(val version: String, val reopen: Boolean, val at: Long)
 
 class UpdateStore(context: Context) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
@@ -428,9 +480,22 @@ class UpdateStore(context: Context) {
         get() = prefs.getString("error", null)
         set(value) = prefs.edit { if (value == null) remove("error") else putString("error", value) }
 
-    fun markSelfUpdate(version: String) = prefs.edit(commit = true) { putString("self", version) }
+    fun markSelfUpdate(version: String, reopen: Boolean) = prefs.edit(commit = true) {
+        putString("self", version)
+        putBoolean("self.reopen", reopen)
+        putLong("self.at", System.currentTimeMillis())
+    }
 
-    fun takeSelfUpdate(): String? = prefs.getString("self", null)?.also { prefs.edit(commit = true) { remove("self") } }
+    fun takeSelfUpdate(): SelfUpdate? {
+        val version = prefs.getString("self", null) ?: return null
+        val update = SelfUpdate(version, prefs.getBoolean("self.reopen", false), prefs.getLong("self.at", 0))
+        prefs.edit(commit = true) {
+            remove("self")
+            remove("self.reopen")
+            remove("self.at")
+        }
+        return update
+    }
 
     fun needsTap(packageName: String): Boolean = packageName in prefs.getStringSet("tap", emptySet()).orEmpty()
 

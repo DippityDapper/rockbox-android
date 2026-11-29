@@ -212,7 +212,7 @@ fun rememberUpdateStarter(): (List<UpdateItem>) -> Unit {
         AlertDialog(
             onDismissRequest = { restart = null },
             title = { Text("Update ${BuildConfig.APP_NAME}?") },
-            text = { Text("${BuildConfig.APP_NAME} closes while it updates. When it's done you'll get a notification; tap it to open the new version.") },
+            text = { Text(restartNote()) },
             confirmButton = {
                 TextButton(onClick = {
                     restart = null
@@ -292,8 +292,13 @@ private fun statusText(item: UpdateItem, state: UpdatesState): String {
     val installed = if (item.kind == UpdateKind.PLUGIN) "Version ${item.installedVersion.ifBlank { "unknown" }}" else null
     val status = when (val phase = item.phase) {
         is UpdatePhase.Downloading -> "Downloading $latest" + (phase.percent?.let { " · $it%" } ?: "…")
-        UpdatePhase.Installing -> "Installing $latest…"
-        UpdatePhase.WaitingForYou -> "Waiting for you to confirm the install"
+        UpdatePhase.Installing -> when {
+            item.kind != UpdateKind.APP -> "Installing $latest…"
+            android.os.Build.VERSION.SDK_INT <= 30 -> "Installing $latest… ${BuildConfig.APP_NAME} closes, then tap the notification to open it"
+            else -> "Installing $latest… ${BuildConfig.APP_NAME} restarts when it's done"
+        }
+        UpdatePhase.Confirming -> "Confirm the update in Android's window"
+        UpdatePhase.WaitingForYou -> "Android is still waiting for you to confirm the update"
         is UpdatePhase.Failed -> phase.message
         UpdatePhase.Idle -> when {
             item.blocked != null -> item.blocked
@@ -308,10 +313,18 @@ private fun statusText(item: UpdateItem, state: UpdatesState): String {
 private fun phaseSuffix(item: UpdateItem): String = when (val phase = item.phase) {
     is UpdatePhase.Downloading -> " · downloading"
     UpdatePhase.Installing -> " · installing"
+    UpdatePhase.Confirming -> " · confirm in Android's window"
     UpdatePhase.WaitingForYou -> " · waiting for you"
     is UpdatePhase.Failed -> " · ${phase.message}"
     UpdatePhase.Idle -> ""
 }
+
+private fun restartNote(): String =
+    if (android.os.Build.VERSION.SDK_INT <= 30) {
+        "${BuildConfig.APP_NAME} closes while it updates. This version of Android doesn't let it open itself again, so when it's done a notification pops up: tap it to open the new version."
+    } else {
+        "${BuildConfig.APP_NAME} closes for a moment while it updates and opens again when it's done. If it doesn't, tap the notification that pops up."
+    }
 
 internal fun plainNotes(markdown: String): String = markdown
     .replace(Regex("""\[([^\]]+)]\([^)]*\)"""), "$1")

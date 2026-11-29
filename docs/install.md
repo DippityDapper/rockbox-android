@@ -34,7 +34,7 @@ What Android asks of you:
 - **Once per plugin installed some other way:** Android only installs updates without asking when the app doing it installed the app in the first place. A plugin you installed from your browser asks once; after Rockbox has updated it, later updates are quiet.
 - **Every update on Android 11 and older:** these versions of Android always ask. Rockbox shows a notification; tap it to finish.
 
-When Rockbox updates itself it closes, and a notification says it was updated.
+When you update Rockbox from the app, it closes for a moment and opens again by itself. On Android 11 and older Android doesn't allow that, so a notification pops up instead: tap it to open the new version. After an automatic update you just get the notification.
 
 Versions before 0.1.4 can't update themselves: install 0.1.4 or newer by hand once.
 

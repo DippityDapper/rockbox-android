@@ -17,6 +17,7 @@ import app.dippd.music.R
 object Notifications {
     private const val DOWNLOADS = "downloads"
     private const val UPDATES = "updates"
+    private const val UPDATED = "updated"
 
     fun canNotify(context: Context): Boolean =
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
@@ -90,6 +91,36 @@ object Notifications {
     }
 
     fun updateId(packageName: String): Int = "update/$packageName".hashCode()
+
+    @android.annotation.SuppressLint("MissingPermission")
+    fun showUpdated(context: Context, title: String, text: String, action: PendingIntent) {
+        if (!canNotify(context)) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(UPDATED) == null) {
+            manager.createNotificationChannel(NotificationChannel(UPDATED, "App updated", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Pops up when Rockbox has just updated itself, so you can open it again"
+            })
+        }
+        val notification = NotificationCompat.Builder(context, UPDATED)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(action)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(ID_SELF_UPDATED, notification)
+    }
+
+    fun openUpdated(context: Context, version: String, openUpdates: Boolean): PendingIntent = PendingIntent.getActivity(
+        context,
+        ID_SELF_UPDATED,
+        Intent(context, MainActivity::class.java)
+            .putExtra(app.dippd.music.updates.SelfUpdatedReceiver.EXTRA_UPDATED, version)
+            .putExtra(EXTRA_OPEN_UPDATES, openUpdates),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     const val EXTRA_OPEN_UPDATES = "open_updates"
 

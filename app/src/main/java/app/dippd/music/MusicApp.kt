@@ -35,6 +35,7 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
             container.sync.schedule()
             container.updates.refresh()
             UpdateWorker.schedule(this@MusicApp)
+            container.updates.installDue()
             container.offline.start()
             container.playReporter?.flushPending()
             val rules = container.db.keepRules().everything()

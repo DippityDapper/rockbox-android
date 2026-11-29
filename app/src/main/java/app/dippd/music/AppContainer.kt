@@ -196,7 +196,13 @@ class AppContainer(val app: Application) {
         private set
 
     val updates: UpdateManager by lazy {
-        UpdateManager(app, downloadClient, plugins, appScope, isPlaying = { pluginPlayer.isPlaying.value }, inForeground = { inForeground })
+        UpdateManager(
+            app, downloadClient, plugins, appScope,
+            isPlaying = { pluginPlayer.isPlaying.value },
+            inForeground = { inForeground },
+            pausePlayback = { pluginPlayer.pause() },
+            resumePlayback = { pluginPlayer.resume() },
+        )
     }
 
     @Volatile

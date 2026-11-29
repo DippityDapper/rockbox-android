@@ -104,9 +104,9 @@ fun UpdatesScreen(onBack: () -> Unit) {
             Note(if (state.lastChecked > 0) "Last checked ${ago(state.lastChecked, now)}." else "Not checked yet.")
             state.error?.let { Note("The last check didn't finish: $it", error = true) }
             Note(
-                "${BuildConfig.APP_NAME} checks GitHub for new versions once a day. Updates turned on to install automatically are put in " +
-                    "while you aren't using the app; ${BuildConfig.APP_NAME} itself waits until nothing is playing. " +
-                    "On Android 11 and older, Android asks you to confirm each one.",
+                "${BuildConfig.APP_NAME} checks GitHub for new versions once a day, and right away when your Quarry server says there's one. " +
+                    "Updates set to install automatically go in as soon as they're found. When ${BuildConfig.APP_NAME} updates itself it restarts, " +
+                    "and music that was playing carries on afterwards. Android may ask you to confirm (always on Android 11 and older) or offer to scan the app first.",
             )
         }
     }

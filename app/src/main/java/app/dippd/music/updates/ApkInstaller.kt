@@ -128,8 +128,14 @@ class SelfUpdatedReceiver : BroadcastReceiver() {
         store.setNeedsTap(context.packageName, false)
         val waiting = store.anyNeedsTap()
         if (waiting) Notifications.cancel(context, Notifications.ID_UPDATES_READY)
-        val reopen = update.reopen && System.currentTimeMillis() - update.at < REOPEN_WINDOW_MS && Build.VERSION.SDK_INT > 30
-        if (!reopen) return notifyUpdated(context, waiting)
+        val container = (context.applicationContext as MusicApp).container
+        val recent = System.currentTimeMillis() - update.at < REOPEN_WINDOW_MS
+        if (update.resume && recent && container.prefs.current.resumeQueue) {
+            container.player.connect()
+            container.pluginPlayer.resume()
+        }
+        val reopen = update.reopen && recent && Build.VERSION.SDK_INT > 30
+        if (!reopen) return notifyUpdated(context, waiting, loud = update.reopen)
         val open = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(EXTRA_UPDATED, BuildConfig.VERSION_NAME)
@@ -138,23 +144,20 @@ class SelfUpdatedReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
-                val container = (context.applicationContext as MusicApp).container
                 val until = System.currentTimeMillis() + OPEN_WAIT_MS
                 while (!container.inForeground && System.currentTimeMillis() < until) Thread.sleep(200)
-                if (!container.inForeground) notifyUpdated(context, waiting)
+                if (!container.inForeground) notifyUpdated(context, waiting, loud = true)
             } finally {
                 pending.finish()
             }
         }.start()
     }
 
-    private fun notifyUpdated(context: Context, waiting: Boolean) {
-        Notifications.showUpdated(
-            context,
-            "${BuildConfig.APP_NAME} was updated",
-            "Now on version ${BuildConfig.VERSION_NAME}." + if (waiting) " Another update is ready: tap to finish it." else " Tap to open it.",
-            Notifications.openUpdated(context, BuildConfig.VERSION_NAME, waiting),
-        )
+    private fun notifyUpdated(context: Context, waiting: Boolean, loud: Boolean) {
+        val title = "${BuildConfig.APP_NAME} was updated"
+        val text = "Now on version ${BuildConfig.VERSION_NAME}." + if (waiting) " Another update is ready: tap to finish it." else " Tap to open it."
+        val open = Notifications.openUpdated(context, BuildConfig.VERSION_NAME, waiting)
+        if (loud) Notifications.showUpdated(context, title, text, open) else Notifications.showUpdate(context, Notifications.ID_SELF_UPDATED, title, text, open)
     }
 
     companion object {

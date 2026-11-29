@@ -23,7 +23,7 @@ Both are signed with the same key, so Rockbox trusts the Quarry plugin on its ow
 
 Rockbox checks GitHub for a new release once a day. **Settings → Updates** lists Rockbox and each plugin app:
 
-- **Update automatically** is on for each of them unless you turn it off. New versions then install on their own while you aren't using Rockbox, and Rockbox itself waits until nothing is playing.
+- **Update automatically** is on for each of them unless you turn it off. New versions then install on their own as soon as Rockbox finds them, plugins first. When Rockbox updates itself it restarts, and music that was playing carries on afterwards.
 - With it off, Home and Settings → Updates say **Update available**, with an **Update** button. A plugin's page under Settings → Plugins has the same button and switch.
 - **Check now** looks for a new release right away.
 - With Quarry, your server also watches for new releases and tells Rockbox within about 15 minutes of one coming out.
@@ -34,7 +34,7 @@ What Android asks of you:
 - **Once per plugin installed some other way:** Android only installs updates without asking when the app doing it installed the app in the first place. A plugin you installed from your browser asks once; after Rockbox has updated it, later updates are quiet.
 - **Every update on Android 11 and older:** these versions of Android always ask. Rockbox shows a notification; tap it to finish.
 
-When you update Rockbox from the app, it closes for a moment and opens again by itself. On Android 11 and older Android doesn't allow that, so a notification pops up instead: tap it to open the new version. After an automatic update you just get the notification.
+When Rockbox updates itself while you're using it, it closes for a moment and opens again by itself. On Android 11 and older Android doesn't allow that, so a notification pops up instead: tap it to open the new version. After an update in the background you just get a quiet notification. Google Play Protect may also offer to scan each new version before it installs; that's Android's own prompt.
 
 Versions before 0.1.4 can't update themselves: install 0.1.4 or newer by hand once.
 

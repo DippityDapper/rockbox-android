@@ -97,8 +97,6 @@ data class UpdatesState(
     val needsYou: List<UpdateItem> get() = available.filter { !it.auto || !canInstall || it.needsTap || it.phase is UpdatePhase.Failed || it.phase == UpdatePhase.WaitingForYou }
 }
 
-enum class AutoRun { DONE, LATER }
-
 class UpdateManager(
     private val app: Application,
     private val client: OkHttpClient,
@@ -106,6 +104,8 @@ class UpdateManager(
     private val scope: CoroutineScope,
     private val isPlaying: () -> Boolean,
     private val inForeground: () -> Boolean,
+    private val pausePlayback: () -> Unit,
+    private val resumePlayback: () -> Unit,
 ) {
     private val store = UpdateStore(app)
     private val github = GitHubReleases(client, BuildConfig.UPDATE_API)
@@ -138,7 +138,7 @@ class UpdateManager(
             )
         }
         _state.update { it.copy(items = items, lastChecked = store.lastChecked, error = store.lastError, canInstall = canInstall) }
-        if (canInstall && !couldInstall && items.any { it.canUpdate && it.auto }) UpdateWorker.runSoon(app)
+        if (canInstall && !couldInstall) installDue()
     }
 
     fun setAuto(packageName: String, on: Boolean) {
@@ -151,8 +151,6 @@ class UpdateManager(
         if (now - toldAt >= TOLD_GAP_MS) {
             toldAt = now
             check()
-            val s = state.value
-            if (s.canInstall && s.available.any { it.auto && !it.busy && !it.needsTap }) UpdateWorker.runSoon(app)
         }
         return buildJsonObject {
             put("available", JsonArray(state.value.available.map { JsonPrimitive("${it.name} ${it.latest?.version.orEmpty()}") }))
@@ -166,7 +164,14 @@ class UpdateManager(
         if (System.currentTimeMillis() - store.lastChecked > STALE_MS) scope.launch { check() }
     }
 
-    suspend fun check(): Boolean = checkLock.withLock {
+    fun installDue() {
+        val s = state.value
+        if (s.canInstall && s.available.any { it.auto && !it.busy && !it.needsTap }) UpdateWorker.runSoon(app)
+    }
+
+    suspend fun check(installAfter: Boolean = true): Boolean = checkOnce().also { if (installAfter) installDue() }
+
+    private suspend fun checkOnce(): Boolean = checkLock.withLock {
         if (targets().none { it.source != null && it.blocked == null }) {
             refresh()
             return true
@@ -211,17 +216,13 @@ class UpdateManager(
         }
     }
 
-    suspend fun runAutomatic(): AutoRun {
-        check()
-        if (!ApkInstaller.canInstall(app)) return AutoRun.DONE
-        val due = state.value.available.filter { it.auto && !it.busy && !it.needsTap }
-        if (due.isEmpty()) return AutoRun.DONE
-        if (inForeground()) return AutoRun.LATER
-        due.filter { it.kind == UpdateKind.PLUGIN }.forEach { install(it.packageName, waitForYou = false) }
-        val self = due.firstOrNull { it.kind == UpdateKind.APP } ?: return AutoRun.DONE
-        if (isPlaying() || inForeground()) return AutoRun.LATER
-        install(self.packageName, waitForYou = false)
-        return AutoRun.DONE
+    suspend fun runAutomatic() {
+        if (System.currentTimeMillis() - store.lastChecked > RECHECK_MS) check(installAfter = false)
+        if (!ApkInstaller.canInstall(app)) return
+        fun due() = state.value.available.filter { it.auto && !it.busy && !it.needsTap }
+        due().filter { it.kind == UpdateKind.PLUGIN }.forEach { install(it.packageName, waitForYou = inForeground()) }
+        val self = due().firstOrNull { it.kind == UpdateKind.APP } ?: return
+        install(self.packageName, waitForYou = inForeground())
     }
 
     fun confirm(packageName: String): Boolean {
@@ -285,7 +286,7 @@ class UpdateManager(
                 sessions.remove(packageName)
                 confirmations.remove(packageName)
                 Notifications.cancel(app, Notifications.updateId(packageName))
-                if (packageName == app.packageName) store.takeSelfUpdate()
+                if (packageName == app.packageName) store.takeSelfUpdate()?.let { if (it.resume) resumePlayback() }
                 setPhase(packageName, UpdatePhase.Failed(installError(status, message)))
                 results.remove(packageName)?.complete(status)
             }
@@ -326,7 +327,14 @@ class UpdateManager(
             val result = CompletableDeferred<Int>()
             results[packageName] = result
             if (waitForYou) dontWait.remove(packageName) else dontWait.add(packageName)
-            if (item.kind == UpdateKind.APP) store.markSelfUpdate(latest.version, reopen = waitForYou)
+            if (item.kind == UpdateKind.APP) {
+                val playing = isPlaying()
+                if (playing) {
+                    pausePlayback()
+                    delay(SAVE_QUEUE_MS)
+                }
+                store.markSelfUpdate(latest.version, reopen = waitForYou, resume = playing)
+            }
             withContext(Dispatchers.IO) { ApkInstaller.install(app, file, packageName) }
             val status = withTimeoutOrNull(INSTALL_WAIT_MS) { result.await() }
             status == PackageInstaller.STATUS_SUCCESS
@@ -334,7 +342,7 @@ class UpdateManager(
             setPhase(packageName, UpdatePhase.Idle)
             throw e
         } catch (e: Exception) {
-            if (item.kind == UpdateKind.APP) store.takeSelfUpdate()
+            if (item.kind == UpdateKind.APP) store.takeSelfUpdate()?.let { if (it.resume) resumePlayback() }
             results.remove(packageName)
             setPhase(packageName, UpdatePhase.Failed(e.message ?: "The update failed"))
             false
@@ -452,10 +460,12 @@ class UpdateManager(
         private const val STALE_MS = 12 * 60 * 60_000L
         private const val INSTALL_WAIT_MS = 10 * 60_000L
         private const val UNANSWERED_MS = 45_000L
+        private const val RECHECK_MS = 2 * 60_000L
+        private const val SAVE_QUEUE_MS = 1_500L
     }
 }
 
-data class SelfUpdate(val version: String, val reopen: Boolean, val at: Long)
+data class SelfUpdate(val version: String, val reopen: Boolean, val resume: Boolean, val at: Long)
 
 class UpdateStore(context: Context) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
@@ -480,18 +490,20 @@ class UpdateStore(context: Context) {
         get() = prefs.getString("error", null)
         set(value) = prefs.edit { if (value == null) remove("error") else putString("error", value) }
 
-    fun markSelfUpdate(version: String, reopen: Boolean) = prefs.edit(commit = true) {
+    fun markSelfUpdate(version: String, reopen: Boolean, resume: Boolean) = prefs.edit(commit = true) {
         putString("self", version)
         putBoolean("self.reopen", reopen)
+        putBoolean("self.resume", resume)
         putLong("self.at", System.currentTimeMillis())
     }
 
     fun takeSelfUpdate(): SelfUpdate? {
         val version = prefs.getString("self", null) ?: return null
-        val update = SelfUpdate(version, prefs.getBoolean("self.reopen", false), prefs.getLong("self.at", 0))
+        val update = SelfUpdate(version, prefs.getBoolean("self.reopen", false), prefs.getBoolean("self.resume", false), prefs.getLong("self.at", 0))
         prefs.edit(commit = true) {
             remove("self")
             remove("self.reopen")
+            remove("self.resume")
             remove("self.at")
         }
         return update
@@ -511,13 +523,13 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         val container = (applicationContext as MusicApp).container
         container.plugins.awaitReady()
-        if (container.updates.runAutomatic() == AutoRun.LATER) retryLater(applicationContext)
+        container.updates.runAutomatic()
         return Result.success()
     }
 
     companion object {
         private const val DAILY = "updates"
-        private const val RETRY = "updates-retry"
+        private const val NOW = "updates-now"
 
         private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
@@ -528,12 +540,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         fun runSoon(context: Context) {
             val request = OneTimeWorkRequestBuilder<UpdateWorker>().setConstraints(online).build()
-            WorkManager.getInstance(context).enqueueUniqueWork(RETRY, ExistingWorkPolicy.REPLACE, request)
-        }
-
-        fun retryLater(context: Context) {
-            val request = OneTimeWorkRequestBuilder<UpdateWorker>().setInitialDelay(1, TimeUnit.HOURS).setConstraints(online).build()
-            WorkManager.getInstance(context).enqueueUniqueWork(RETRY, ExistingWorkPolicy.REPLACE, request)
+            WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
         }
     }
 }

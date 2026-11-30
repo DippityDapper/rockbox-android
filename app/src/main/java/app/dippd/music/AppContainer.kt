@@ -18,6 +18,7 @@ import app.dippd.music.data.prefs.UserPrefs
 import app.dippd.music.library.ArtworkProvider
 import app.dippd.music.library.EmbeddedLyrics
 import app.dippd.music.library.LibraryService
+import app.dippd.music.library.IdMigration
 import app.dippd.music.library.ListeningHistory
 import app.dippd.music.library.LocalCollections
 import app.dippd.music.library.LocalSource
@@ -262,6 +263,10 @@ class AppContainer(val app: Application) {
     init {
         plugins = PluginHost(app, appScope, { hostServices }, { BuiltInPlugins.all() })
         library.collections = LocalCollections(db) { resolveTrack(it) }
+        library.migrations = IdMigration(db, prefs, app.filesDir) { OfflineManager.folder(app, it) }
+        library.onRekeyed = { listeningHistory.invalidate() }
+        library.collections.current = { library.current(it) }
+        offline.current = { library.current(it) }
         sync = SyncService(
             context = app,
             host = plugins,

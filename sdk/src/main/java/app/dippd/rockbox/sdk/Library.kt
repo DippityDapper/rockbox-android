@@ -70,6 +70,7 @@ interface LibrarySource {
     suspend fun deletePlaylist(id: ItemId) {}
     suspend fun statsSnapshot(connection: String): List<Track> = emptyList()
     suspend fun playHistory(connection: String, fromMs: Long, toMs: Long): PlayHistory = PlayHistory.Unsupported
+    fun currentKey(connection: String, kind: Kind?, key: String): String = key
 }
 
 sealed interface PlayHistory {
@@ -86,4 +87,5 @@ interface HostLibrary {
     suspend fun tracks(id: ItemId, limit: Int = 500): List<Track>
     suspend fun snapshot(): List<Track>
     fun changed(id: ItemId)
+    suspend fun rekey(connection: String, key: (Kind?, String) -> String) {}
 }

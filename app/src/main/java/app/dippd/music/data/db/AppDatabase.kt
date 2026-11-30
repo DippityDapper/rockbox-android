@@ -12,6 +12,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Update
 import androidx.room.Upsert
 import app.dippd.music.data.AppJson
 import app.dippd.rockbox.sdk.Track
@@ -167,6 +168,12 @@ interface PlayDao {
     @Query("SELECT * FROM plays WHERE counted = 1 AND playedAt >= :from AND playedAt < :to ORDER BY playedAt")
     suspend fun countedBetween(from: Long, to: Long): List<PlayEventEntity>
 
+    @Query("SELECT * FROM plays WHERE connectionId = :connectionId")
+    suspend fun forConnection(connectionId: String): List<PlayEventEntity>
+
+    @Update
+    suspend fun updateAll(rows: List<PlayEventEntity>)
+
     @Query("SELECT MIN(playedAt) FROM plays")
     suspend fun firstPlay(): Long?
 
@@ -242,6 +249,9 @@ interface DownloadDao {
 
     @Query("SELECT * FROM downloads")
     suspend fun allNow(): List<DownloadEntity>
+
+    @Query("SELECT * FROM downloads WHERE connectionId = :connectionId")
+    suspend fun forConnection(connectionId: String): List<DownloadEntity>
 
     @Query(
         "UPDATE downloads SET trackJson = :json, title = :title, artist = :artist, album = :album, albumId = :albumId, " +
@@ -371,6 +381,9 @@ interface LocalPlaylistDao {
 
     @Insert
     suspend fun insertTracks(tracks: List<LocalPlaylistTrackEntity>)
+
+    @Update
+    suspend fun updateTracks(tracks: List<LocalPlaylistTrackEntity>)
 
     @Query("DELETE FROM local_playlists WHERE id = :id")
     suspend fun delete(id: String)

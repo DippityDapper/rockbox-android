@@ -133,6 +133,7 @@ interface HostLibrary {
     suspend fun tracks(id: ItemId, limit: Int = 500): List<Track>
     suspend fun snapshot(): List<Track>
     fun changed(id: ItemId)
+    suspend fun rekey(connection: String, key: (Kind?, String) -> String)
 }
 ```
 
@@ -142,6 +143,7 @@ These calls go through Rockbox to whichever source owns the id, so a plugin can 
 - `tracks` expands an album, playlist or other collection into its songs.
 - `snapshot` returns the active source's `statsSnapshot` (every track with play counts, likes and ratings), cached by Rockbox. The Mixes plugin builds its recommendations from it.
 - Call `changed(id)` after you change a collection. Open screens reload, and keep-downloaded rules check again.
+- Call `rekey(connection, key)` once when the server behind a connection changes its ids. Rockbox runs `key(kind, oldKey)` over every id it saved for that connection (song, album, artist and playlist ids, and artwork keys, where `kind` is `null`): downloads, keep-downloaded rules, the play log, likes, its own playlists, saved playlist views, the saved queue and saved lyrics. Return the key unchanged for anything that didn't change. Added in SDK 1.3.
 
 ### History
 

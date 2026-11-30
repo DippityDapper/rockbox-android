@@ -103,6 +103,7 @@ class PlaybackService : MediaLibraryService() {
             listeners = { container.plugins.playListeners() },
             enabled = { container.prefs.current.scrobble },
             io = io,
+            normalize = { container.library.current(it) },
         ).also { it.start() }
         container.playReporter = reporter
         tree = LibraryTree(
@@ -304,7 +305,7 @@ class PlaybackService : MediaLibraryService() {
         restoring = true
         try {
             sessionPlayer.restore(
-                queueStore.mediaItems(saved), saved.index.coerceIn(0, saved.tracks.lastIndex), saved.positionMs, saved.shuffle, saved.order,
+                queueStore.mediaItems(saved.copy(tracks = saved.tracks.map { container.library.current(it) })), saved.index.coerceIn(0, saved.tracks.lastIndex), saved.positionMs, saved.shuffle, saved.order,
             )
             player.repeatMode = saved.repeatMode
             player.prepare()

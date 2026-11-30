@@ -52,6 +52,8 @@ class OfflineManager(
     private val prefs: UserPrefs,
     scope: CoroutineScope,
 ) : OfflineAccess {
+    var current: (Track) -> Track = { it }
+
     private val doneRows = db.downloads().done()
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
@@ -102,7 +104,7 @@ class OfflineManager(
 
     suspend fun add(tracks: List<Track>, reason: String = "manual") {
         val bitrate = prefs.current.downloadBitrate
-        val wanted = tracks.filter { it.id.source != "local" }
+        val wanted = tracks.filter { it.id.source != "local" }.map { current(it) }
         db.downloads().insertIfAbsent(wanted.map { DownloadEntity.of(it, bitrate, reason) })
         requeueFailed(wanted.map { it.id.toString() })
         start()

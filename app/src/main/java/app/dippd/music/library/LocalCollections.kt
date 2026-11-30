@@ -23,6 +23,8 @@ import app.dippd.rockbox.sdk.Track
 import java.util.UUID
 
 class LocalCollections(private val db: AppDatabase, private val resolve: suspend (ItemId) -> Track?) : LibrarySource {
+    var current: (Track) -> Track = { it }
+
     override val id = SOURCE
     override val name = "Rockbox"
 
@@ -77,7 +79,8 @@ class LocalCollections(private val db: AppDatabase, private val resolve: suspend
 
     override suspend fun artwork(art: Artwork, sizePx: Int): StreamRequest? = null
 
-    suspend fun like(track: Track, liked: Boolean) {
+    suspend fun like(original: Track, liked: Boolean) {
+        val track = current(original)
         if (liked) db.likes().upsert(LocalLikeEntity(track.id.toString(), track.toJson())) else db.likes().delete(track.id.toString())
     }
 
@@ -115,7 +118,7 @@ class LocalCollections(private val db: AppDatabase, private val resolve: suspend
     private suspend fun writeTracks(playlistId: String, tracks: List<Track>) {
         val dao = db.localPlaylists()
         dao.clearTracks(playlistId)
-        dao.insertTracks(tracks.mapIndexed { i, t -> LocalPlaylistTrackEntity(playlistId, i, t.id.toString(), t.toJson()) })
+        dao.insertTracks(tracks.map { current(it) }.mapIndexed { i, t -> LocalPlaylistTrackEntity(playlistId, i, t.id.toString(), t.toJson()) })
         dao.get(playlistId)?.let { dao.upsert(it.copy(updatedAt = System.currentTimeMillis())) }
     }
 

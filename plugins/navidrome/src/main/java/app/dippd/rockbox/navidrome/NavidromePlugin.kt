@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -77,6 +78,17 @@ class NavidromePlugin : Plugin {
         )
         registry.slot(Slot.HomeSection(id = "listening-now", title = "Listening now", order = 10) { scope -> ListeningNow(ctx, source, scope) })
         registry.notices(historyNotices())
+        ctx.scope.launch {
+            for (c in ctx.connections.all.value.filter { it.type == SOURCE }) {
+                try {
+                    source.checkIds(c.id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    continue
+                }
+            }
+        }
     }
 
     private val keptAlive = HashSet<String>()

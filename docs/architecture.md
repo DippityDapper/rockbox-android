@@ -85,6 +85,10 @@ Shuffle reorders the queue itself, so the queue always shows the real play order
 
 "Can play now" is generic: the song is on the phone, or its connection is reachable and offline mode is off.
 
+### When a server changes its ids
+
+A source can tell Rockbox that its server changed ids (Navidrome 0.64 re-encoded most song, playlist and user ids). `LibraryService.rekey()` runs `IdMigration` once: it rewrites every saved id for that connection in one database transaction (plays, downloads, keep-downloaded rules, likes, local playlist tracks), then the playlist view settings, the saved queue file and saved lyrics file names. Before anything is saved later, `LibraryService.current()` passes the track through the source's `currentKey()`, so old ids still in memory (the playing queue) never reach the database again. The Navidrome plugin detects the change from the server version in `ping`, upgrades every id it sends, and asks for the rekey once per connection.
+
 ### Listening history
 
 `ListeningHistory` combines the listening stats of every connected server whose source reports `Capability.STATS` with the plays, likes and music on the phone. The person picks the sources under **Settings → Listening history**; new servers count by default.

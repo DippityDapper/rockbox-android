@@ -7,6 +7,7 @@ import app.dippd.rockbox.navidrome.api.HistoryResult
 import app.dippd.rockbox.navidrome.api.NavidromeHistory
 import app.dippd.rockbox.navidrome.api.NowPlayingEntry
 import app.dippd.rockbox.navidrome.api.ScrobbleOut
+import app.dippd.rockbox.navidrome.api.Song
 import app.dippd.rockbox.navidrome.api.Share
 import app.dippd.rockbox.navidrome.api.SubsonicApi
 import app.dippd.rockbox.navidrome.api.SubsonicAuthInterceptor
@@ -59,7 +60,7 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
     override val id = SOURCE
     override val name = "Navidrome"
 
-    class Client(val url: String, val credentials: SubsonicCredentials, val repo: SubsonicRepository) {
+    class Client(val url: String, val credentials: SubsonicCredentials, val repo: SubsonicRepository, private val newIds: () -> Boolean = { false }) {
         val urls = SubsonicUrls { url }
         val serverKey: String = Integer.toHexString(url.hashCode())
         val profile: String = LibrarySnapshot.profile(url, credentials.username)
@@ -67,7 +68,10 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         private val artistsLock = Mutex()
         private var artists: Pair<Long, List<Artist>>? = null
 
-        fun signed(raw: String): String = SubsonicAuthInterceptor.withAuth(raw.toHttpUrl(), credentials).toString()
+        fun signed(raw: String): String {
+            val url = raw.toHttpUrl()
+            return SubsonicAuthInterceptor.withAuth(if (newIds()) NavidromeIds.upgrade(url) else url, credentials).toString()
+        }
 
         suspend fun artists(fresh: Boolean): List<Artist> = artistsLock.withLock {
             val now = System.currentTimeMillis()
@@ -111,9 +115,55 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         val token = secrets["token"]
         if (salt == null || token == null) throw SignInRequiredException(connection, "Signed out of ${c.name}. Sign in again in Settings › Servers.")
         val creds = SubsonicCredentials(secrets["username"] ?: (c.config["username"] as? JsonPrimitive)?.content ?: "", salt, token)
-        val http = ctx.okHttp.newBuilder().addInterceptor(SubsonicAuthInterceptor { creds }).build()
+        val http = ctx.okHttp.newBuilder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                if (usesNewIds(connection)) chain.proceed(request.newBuilder().url(NavidromeIds.upgrade(request.url)).build()) else chain.proceed(request)
+            }
+            .addInterceptor(SubsonicAuthInterceptor { creds })
+            .build()
         val api = createService(url, http, SubsonicApi::class.java)
-        return Client(url, creds, SubsonicRepository { api }).also { clients[connection] = it }
+        return Client(url, creds, SubsonicRepository { api }) { usesNewIds(connection) }.also { clients[connection] = it }
+    }
+
+    private val newIds = ConcurrentHashMap<String, Boolean>()
+    private val idChecks = ConcurrentHashMap<String, Long>()
+    private val rekeyLock = Mutex()
+
+    override fun currentKey(connection: String, kind: Kind?, key: String): String =
+        if (usesNewIds(connection)) NavidromeIds.canonicalKey(kind, key) else key
+
+    fun usesNewIds(connection: String): Boolean = newIds.getOrPut(connection) { ctx.settings.string(NEW_IDS + connection) == "1" }
+
+    suspend fun checkIds(connection: String): Boolean {
+        idChecks[connection] = System.currentTimeMillis()
+        val response = repo(connection).ping()
+        if (NavidromeIds.usesCanonicalIds(response.type, response.serverVersion)) markNewIds(connection)
+        return usesNewIds(connection)
+    }
+
+    private suspend fun markNewIds(connection: String) = rekeyLock.withLock {
+        newIds[connection] = true
+        ctx.settings.putString(NEW_IDS + connection, "1")
+        if (ctx.settings.string(REKEYED + connection) == "1") return@withLock
+        clients.remove(connection)
+        snapshots.remove(connection)
+        withContext(Dispatchers.IO) { runCatching { LibrarySnapshot.deleteFiles(ctx.filesDir, connection, currentProfile(connection)) } }
+        ctx.library.rekey(connection) { kind, key -> NavidromeIds.canonicalKey(kind, key) }
+        ctx.settings.putString(REKEYED + connection, "1")
+        historyChanged.update { it + 1 }
+    }
+
+    private suspend fun recheckIds(connection: String): Boolean {
+        if (usesNewIds(connection)) return false
+        if (System.currentTimeMillis() - (idChecks[connection] ?: 0L) < RECHECK_MS) return false
+        return try {
+            checkIds(connection)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun repo(connection: String) = client(connection).repo
@@ -126,11 +176,21 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
     private suspend fun <T> call(connection: String, block: suspend () -> T): T = try {
         block()
     } catch (e: SubsonicException) {
-        throw when {
-            e.code == SubsonicException.NOT_FOUND -> NotFoundException(e.message)
-            e.rejectsSignIn -> signInExpired(connection)
-            else -> e
+        if (e.code == SubsonicException.NOT_FOUND && recheckIds(connection)) {
+            try {
+                block()
+            } catch (again: SubsonicException) {
+                throw translate(connection, again)
+            }
+        } else {
+            throw translate(connection, e)
         }
+    }
+
+    private fun translate(connection: String, e: SubsonicException): Exception = when {
+        e.code == SubsonicException.NOT_FOUND -> NotFoundException(e.message)
+        e.rejectsSignIn -> signInExpired(connection)
+        else -> e
     }
 
     private suspend fun <T> optional(block: suspend () -> T): T? = try {
@@ -318,7 +378,12 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
     override suspend fun statsSnapshot(connection: String): List<Track> {
         val snapshot = snapshotFor(connection)
         sweepOnce(connection)
-        return snapshot.get()?.songs?.map { it.toTrack(connection) }.orEmpty()
+        return snapshot.get()?.songs?.map { track(connection, it) }.orEmpty()
+    }
+
+    private fun track(connection: String, song: Song): Track {
+        val t = song.toTrack(connection)
+        return if (usesNewIds(connection)) NavidromeIds.upgrade(t) else t
     }
 
     private val historyAvailable = ConcurrentHashMap<String, Boolean>()
@@ -382,7 +447,7 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
 
     private suspend fun playsFor(connection: String, scrobbles: List<ScrobbleOut>): List<PlayRecord> {
         if (scrobbles.isEmpty()) return emptyList()
-        val known = snapshotFor(connection).get()?.songs?.associateBy { it.id }.orEmpty()
+        val known = snapshotFor(connection).get()?.songs?.map { track(connection, it) }?.associateBy { it.id.key }.orEmpty()
         val missing = scrobbles.map { it.mediaFileId }.distinct().filter { it !in known }.take(MISSING_LOOKUPS)
         val fetched = HashMap<String, Track>()
         for (id in missing) {
@@ -396,7 +461,7 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         }
         val tracks = HashMap<String, Track>()
         return scrobbles.mapNotNull { s ->
-            val track = tracks[s.mediaFileId] ?: (known[s.mediaFileId]?.toTrack(connection) ?: fetched[s.mediaFileId])?.also { tracks[s.mediaFileId] = it }
+            val track = tracks[s.mediaFileId] ?: (known[s.mediaFileId] ?: fetched[s.mediaFileId])?.also { tracks[s.mediaFileId] = it }
             track?.let { PlayRecord(it, s.submissionTime * 1000, true) }
         }
     }
@@ -415,6 +480,9 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
 
     companion object {
         const val SESSION = "session"
+        private const val NEW_IDS = "ids.new."
+        private const val REKEYED = "ids.rekeyed."
+        private const val RECHECK_MS = 60_000L
         const val SESSION_AT = "session_at"
         private const val SESSION_REFRESH_MS = 6 * 3_600_000L
 

@@ -92,7 +92,7 @@ class ScrobbleAndLyricsTest {
     fun `a delivered play counts as done`() = runBlocking {
         respond { json(ok()) }
         assertTrue(plugin().listeners.single().onCounted(play))
-        val sent = server.takeRequest()
+        val sent = generateSequence { server.takeRequest() }.first { it.requestUrl?.encodedPath != "/rest/ping" }
         assertEquals("/rest/scrobble", sent.requestUrl?.encodedPath)
         assertEquals("true", sent.requestUrl?.queryParameter("submission"))
         assertEquals("1000", sent.requestUrl?.queryParameter("time"))

@@ -36,6 +36,8 @@ class LibraryService(
     val local: LocalSource,
 ) : HostLibrary {
     lateinit var collections: LocalCollections
+    lateinit var migrations: IdMigration
+    var onRekeyed: () -> Unit = {}
 
     override val activeConnection: StateFlow<Connection?> get() = connections.active
 
@@ -54,6 +56,24 @@ class LibraryService(
     val signInNeeded: StateFlow<Set<String>> = _signInNeeded.asStateFlow()
 
     fun signedIn(connectionId: String) = _signInNeeded.update { it - connectionId }
+
+    fun current(track: Track): Track {
+        val source = pluginSources()[track.id.source] ?: return track
+        val connection = track.id.connection
+        return try {
+            Rekey(connection) { kind, key -> source.currentKey(connection, kind, key) }.track(track)
+        } catch (e: Exception) {
+            track
+        }
+    }
+
+    override suspend fun rekey(connection: String, key: (Kind?, String) -> String) {
+        migrations.run(connection, key)
+        _starred.value = emptyMap()
+        _ratings.value = emptyMap()
+        playlistsVersion.update { it + 1 }
+        onRekeyed()
+    }
 
     private suspend fun <T> watch(connectionId: String, block: suspend () -> T): T {
         val result = try {

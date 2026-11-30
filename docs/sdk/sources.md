@@ -68,6 +68,7 @@ interface LibrarySource {
     suspend fun deletePlaylist(id: ItemId) {}
     suspend fun statsSnapshot(connection: String): List<Track> = emptyList()
     suspend fun playHistory(connection: String, fromMs: Long, toMs: Long): PlayHistory = PlayHistory.Unsupported
+    fun currentKey(connection: String, kind: Kind?, key: String): String = key
 }
 ```
 
@@ -145,6 +146,15 @@ data class Quality(val maxKbps: Int = 0, val format: String? = null)
 
 After a change, call `ctx.library.changed(playlistId)` so open screens and keep rules update.
 
+### When a server changes its ids
+
+Some servers change their ids in an update; Navidrome 0.64 re-encoded most song, playlist and user ids. When that happens:
+
+- Call `HostLibrary.rekey()` once with the mapping, so everything Rockbox saved for the connection moves to the new ids (see [context](context.md)).
+- Override `currentKey(connection, kind, key)` to return the new form of any key. Rockbox runs it on songs before it saves a play, a download, a like or a playlist entry, and on the saved queue when it restores it, so an old id still sitting in memory never gets saved again.
+- Accept old ids in your own calls as well. The Navidrome plugin upgrades every id it sends to a Navidrome 0.64 or newer server, so anything that still holds an old id keeps working.
+- Added in SDK 1.3.
+
 ### Play history
 
 `playHistory(connection, fromMs, toMs)` returns every play the server recorded in that time range, from any player, as `PlayHistory.Plays`: one `PlayRecord` per play, with the track and when it was played. Listening stats use it for plays, top lists and charts by date.
@@ -152,7 +162,7 @@ After a change, call `ctx.library.changed(playlistId)` so open screens and keep 
 - Return `PlayHistory.NeedsSignIn` when the server keeps a history but the saved sign-in can't read it. The stats screen then shows a card that opens your `Setup` for that connection.
 - Return `PlayHistory.Unsupported` (the default) when the server only keeps totals. Stats fall back to the phone's own plays for that source.
 - While **Send plays to your server** is on, Rockbox drops its own plays of that connection's songs from the dated stats, since the server already has them.
-- The Navidrome plugin reads Navidrome's `/api/scrobble` (Navidrome 0.63 and newer keep one row per play). That API needs Navidrome's own session token, which the plugin gets at sign-in, renews while in use and keeps with the connection's secrets.
+- The Navidrome plugin reads Navidrome's `/api/scrobble` (Navidrome 0.64 and newer serve one row per play). That API needs Navidrome's own session token, which the plugin gets at sign-in, renews while in use and keeps with the connection's secrets.
 - Added in SDK 1.2.
 
 ## Connections

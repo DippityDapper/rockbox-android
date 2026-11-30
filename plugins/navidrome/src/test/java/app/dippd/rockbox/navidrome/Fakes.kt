@@ -61,7 +61,14 @@ class FakeContext(
     override val android: Context get() = throw UnsupportedOperationException()
     override val ui: HostUi get() = throw UnsupportedOperationException()
     override val player: PlayerControl get() = throw UnsupportedOperationException()
-    override val settings: PluginSettings get() = throw UnsupportedOperationException()
+    override val settings: PluginSettings = object : PluginSettings {
+        private val values = HashMap<String, String>()
+        override val changes: kotlinx.coroutines.flow.Flow<String> = kotlinx.coroutines.flow.emptyFlow()
+        override fun string(key: String): String? = values[key]
+        override fun putString(key: String, value: String?) {
+            if (value == null) values.remove(key) else values[key] = value
+        }
+    }
     override val secrets: SecretStore get() = throw UnsupportedOperationException()
     override val library: HostLibrary get() = throw UnsupportedOperationException()
     override val history: History get() = throw UnsupportedOperationException()

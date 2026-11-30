@@ -26,6 +26,7 @@ class PlayReporter(
     private val listeners: () -> List<PlayListener>,
     private val enabled: () -> Boolean,
     private val io: CoroutineScope,
+    private val normalize: (Track) -> Track = { it },
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val lock = Mutex()
@@ -78,7 +79,7 @@ class PlayReporter(
 
     private fun begin(item: MediaItem?) {
         checkpoint()
-        val track = MediaItems.trackOf(item)
+        val track = MediaItems.trackOf(item)?.let { normalize(it) }
         if (track == null) {
             current = null
             return

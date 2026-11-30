@@ -162,6 +162,7 @@ class DownloadSheetViewModel(private val container: QuarryCore, private val targ
         viewModelScope.launch {
             apiCall { container.musicApi.createDownload(request) }
                 .onSuccess { job ->
+                    if (target is DownloadTarget.FromResult) container.watchPreview(target.result.url, job)
                     if (job.target == "device") container.deviceDownloads.watch(job)
                     _done.value = job
                 }

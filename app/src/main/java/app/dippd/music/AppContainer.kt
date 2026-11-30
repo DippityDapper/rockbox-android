@@ -47,12 +47,14 @@ import app.dippd.rockbox.sdk.Kind
 import app.dippd.rockbox.sdk.NetworkState
 import app.dippd.rockbox.sdk.PlayRecord
 import app.dippd.rockbox.sdk.PlayerControl
+import app.dippd.rockbox.sdk.PreviewInfo
 import app.dippd.rockbox.sdk.StreamRequest
 import app.dippd.rockbox.sdk.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -174,6 +176,25 @@ class AppContainer(val app: Application) {
             val token = previews.put(request)
             mainScope.launch { player.play(listOf(MediaItems.preview(token, title, subtitle, artworkUrl)), 0, false) }
         }
+        override fun playPreview(request: StreamRequest.Http, preview: PreviewInfo) {
+            val token = previews.put(request, preview.key, preview.download)
+            mainScope.launch { player.play(listOf(MediaItems.preview(token, preview.title, preview.subtitle, preview.artworkUrl)), 0, false) }
+        }
+        override fun previewDownloaded(key: String, track: ItemId) {
+            appScope.launch {
+                if (previews.tokens(key).isEmpty()) return@launch
+                repeat(PREVIEW_LOOKUPS) { attempt ->
+                    if (attempt > 0) delay(PREVIEW_RETRY_MS)
+                    if (track.source == LocalSource.SOURCE) library.local.invalidate()
+                    val found = runCatching { library.item(track) as? Track }.getOrNull()
+                    if (found != null) {
+                        val tokens = previews.tokens(key)
+                        mainScope.launch { player.replacePreview(tokens, MediaItems.track(found)) }
+                        return@launch
+                    }
+                }
+            }
+        }
     }
 
     private val hostServices: HostServices by lazy {
@@ -291,5 +312,10 @@ class AppContainer(val app: Application) {
         appScope.launch {
             connections.saved.collect { listeningHistory.invalidate() }
         }
+    }
+
+    private companion object {
+        const val PREVIEW_LOOKUPS = 3
+        const val PREVIEW_RETRY_MS = 2_000L
     }
 }

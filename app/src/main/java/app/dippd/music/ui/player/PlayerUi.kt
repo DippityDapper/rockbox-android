@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BedtimeOff
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
+import app.dippd.rockbox.sdk.ScreenLink
 import app.dippd.rockbox.sdk.Track
 import app.dippd.music.ui.common.swipeDownToClose
 import app.dippd.music.ui.common.LocalShowMessage
@@ -89,10 +91,11 @@ private fun rememberPosition(intervalMs: Long = 500): Long {
 }
 
 @Composable
-fun MiniPlayer(onOpen: () -> Unit) {
+fun MiniPlayer(onOpen: () -> Unit, onOpenScreen: (ScreenLink) -> Unit) {
     val container = appContainer()
     val now by container.player.state.collectAsStateWithLifecycle()
     if (!now.hasMedia) return
+    val download = now.previewToken?.let { container.previews.download(it) }
     val position = rememberPosition(1000)
     var drag by remember { mutableStateOf(0f) }
     Surface(
@@ -134,7 +137,11 @@ fun MiniPlayer(onOpen: () -> Unit) {
                 IconButton(onClick = container.player::togglePlayPause) {
                     Icon(if (now.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (now.isPlaying) "Pause" else "Play")
                 }
-                IconButton(onClick = container.player::next, enabled = now.hasNext) { Icon(Icons.Default.SkipNext, "Next") }
+                if (download != null) {
+                    IconButton(onClick = { onOpenScreen(download) }) { Icon(Icons.Default.Download, "Download") }
+                } else {
+                    IconButton(onClick = container.player::next, enabled = now.hasNext) { Icon(Icons.Default.SkipNext, "Next") }
+                }
             }
         }
     }
@@ -146,6 +153,7 @@ fun NowPlayingScreen(
     onBack: () -> Unit,
     onQueue: () -> Unit,
     onSongMenu: (Track) -> Unit,
+    onOpenScreen: (ScreenLink) -> Unit,
 ) {
     val container = appContainer()
     val offline by container.isOffline.collectAsStateWithLifecycle()
@@ -155,6 +163,7 @@ fun NowPlayingScreen(
     val starredMap by container.library.starred.collectAsStateWithLifecycle()
     val timer by container.sleepTimer.state.collectAsStateWithLifecycle()
     val song = now.track
+    val download = now.previewToken?.let { container.previews.download(it) }
     val liked = song?.let { starredMap[it.id.toString()] ?: (it.stats.liked == true) } ?: false
     var showLyrics by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
@@ -187,7 +196,7 @@ fun NowPlayingScreen(
                 IconButton(onClick = onBack) { Icon(Icons.Default.KeyboardArrowDown, "Close") }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (now.isPreview) "Preview" else "Now playing", style = MaterialTheme.typography.labelLarge)
-                    now.album?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    now.album?.takeIf { !now.isPreview }?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 IconButton(onClick = { song?.let(onSongMenu) }, enabled = song != null) { Icon(Icons.Default.MoreVert, "More") }
             }
@@ -225,6 +234,9 @@ fun NowPlayingScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
+                if (download != null) {
+                    IconButton(onClick = { onOpenScreen(download) }) { Icon(Icons.Default.Download, "Download") }
+                }
                 if (song != null && !offline) {
                     IconButton(onClick = {
                         scope.launch {

@@ -5,6 +5,7 @@ import app.dippd.rockbox.quarry.api.LocalFileException
 import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.data.DeviceDownloads
 import app.dippd.rockbox.quarry.data.DeviceSaver
+import app.dippd.rockbox.quarry.data.SavedFile
 import app.dippd.rockbox.quarry.data.ServerEvent
 import app.dippd.rockbox.quarry.data.StreamItem
 import app.dippd.rockbox.sdk.PluginSettings
@@ -33,6 +34,7 @@ class DeviceDownloadsTest {
     private class Recorder {
         val saved = mutableListOf<String>()
         val reports = mutableListOf<Pair<String, String?>>()
+        val files = mutableListOf<Pair<String, Long?>>()
     }
 
     private fun downloads(
@@ -41,8 +43,8 @@ class DeviceDownloadsTest {
         recorder: Recorder,
         items: Flow<StreamItem> = emptyFlow(),
         fetch: suspend (String) -> JobOut = { error("not expected") },
-        saveFile: suspend (JobOut) -> String = { j -> recorder.saved += j.id; "Music/Rockbox/${j.id}.m4a" },
-    ) = DeviceDownloads(items, fetch, saveFile, settings, scope) { j, e -> recorder.reports += j.id to e?.userMessage }
+        saveFile: suspend (JobOut) -> SavedFile = { j -> recorder.saved += j.id; SavedFile("Music/Rockbox/${j.id}.m4a", 40L + recorder.saved.size) },
+    ) = DeviceDownloads(items, fetch, saveFile, settings, scope, { j, e -> recorder.reports += j.id to e?.userMessage }) { j, f -> recorder.files += j.id to f.mediaId }
 
     @Test
     fun aJobThatIsAlreadyDoneIsSavedRightAway() = runTest {
@@ -53,6 +55,7 @@ class DeviceDownloadsTest {
         runCurrent()
         assertEquals(listOf("j1"), recorder.saved)
         assertEquals(listOf("j1" to null), recorder.reports)
+        assertEquals(listOf("j1" to 41L), recorder.files)
         assertEquals("", settings.values[DeviceDownloads.PENDING])
         assertTrue("j1" in device.saved.value)
     }

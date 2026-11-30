@@ -45,4 +45,16 @@ interface PlayerControl {
     fun resume() {}
     fun seekTo(positionMs: Long) {}
     fun playStream(request: StreamRequest.Http, title: String, subtitle: String, artworkUrl: String? = null) {}
+    fun playPreview(request: StreamRequest.Http, preview: PreviewInfo) = playStream(request, preview.title, preview.subtitle, preview.artworkUrl)
+    fun previewDownloaded(key: String, track: ItemId) {}
 }
+
+data class PreviewInfo(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val artworkUrl: String? = null,
+    val download: ScreenLink? = null,
+)
+
+data class ScreenLink(val pluginId: String, val screen: String, val args: JsonObject = JsonObject(emptyMap()))

@@ -1,5 +1,6 @@
 package app.dippd.rockbox.quarry.data
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
@@ -17,8 +18,10 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
+data class SavedFile(val path: String, val mediaId: Long?)
+
 class DeviceSaver(private val context: Context) {
-    suspend fun save(api: MusicApi, job: JobOut): String = withContext(Dispatchers.IO) {
+    suspend fun save(api: MusicApi, job: JobOut): SavedFile = withContext(Dispatchers.IO) {
         val response = api.downloadFile(job.id)
         if (!response.isSuccessful) {
             throw parseApiError(response.code(), response.errorBody()?.string())
@@ -37,7 +40,7 @@ class DeviceSaver(private val context: Context) {
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
-    private fun saveWithMediaStore(name: String, mime: String, job: JobOut, write: (OutputStream) -> Unit): String {
+    private fun saveWithMediaStore(name: String, mime: String, job: JobOut, write: (OutputStream) -> Unit): SavedFile {
         val resolver = context.contentResolver
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values = ContentValues().apply {
@@ -60,11 +63,11 @@ class DeviceSaver(private val context: Context) {
             resolver.delete(uri, null, null)
             throw e
         }
-        return "Music/$FOLDER/$name"
+        return SavedFile("Music/$FOLDER/$name", ContentUris.parseId(uri))
     }
 
     @Suppress("DEPRECATION")
-    private fun saveLegacy(name: String, write: (OutputStream) -> Unit): String {
+    private fun saveLegacy(name: String, write: (OutputStream) -> Unit): SavedFile {
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), FOLDER)
         if (!dir.exists() && !dir.mkdirs()) throw LocalFileException(CANT_SAVE)
         val file = uniqueFile(dir, name)
@@ -75,7 +78,7 @@ class DeviceSaver(private val context: Context) {
         }
         out.use(write)
         MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
-        return "Music/$FOLDER/${file.name}"
+        return SavedFile("Music/$FOLDER/${file.name}", null)
     }
 
     private fun uniqueFile(dir: File, name: String): File {

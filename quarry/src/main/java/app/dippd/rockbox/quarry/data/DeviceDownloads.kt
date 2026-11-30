@@ -17,10 +17,11 @@ import kotlinx.coroutines.sync.withLock
 class DeviceDownloads(
     private val items: Flow<StreamItem>,
     private val fetch: suspend (String) -> JobOut,
-    private val saveFile: suspend (JobOut) -> String,
+    private val saveFile: suspend (JobOut) -> SavedFile,
     private val settings: PluginSettings,
     private val scope: CoroutineScope,
     private val report: (JobOut, Throwable?) -> Unit,
+    private val onSaved: (JobOut, SavedFile) -> Unit = { _, _ -> },
 ) {
     private val pending = MutableStateFlow(read(PENDING))
 
@@ -43,7 +44,8 @@ class DeviceDownloads(
 
     suspend fun save(job: JobOut): Result<Unit> = lock.withLock {
         if (job.id in _saved.value) return Result.success(Unit)
-        apiCall { saveFile(job) }.map {
+        apiCall { saveFile(job) }.map { file ->
+            onSaved(job, file)
             _saved.update { ids -> (ids + job.id).toList().takeLast(MAX_SAVED).toSet() }
             persist()
         }

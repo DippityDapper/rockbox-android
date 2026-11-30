@@ -96,10 +96,26 @@ interface PlayerControl {
     fun resume() {}
     fun seekTo(positionMs: Long) {}
     fun playStream(request: StreamRequest.Http, title: String, subtitle: String, artworkUrl: String? = null) {}
+    fun playPreview(request: StreamRequest.Http, preview: PreviewInfo)
+    fun previewDownloaded(key: String, track: ItemId) {}
 }
+
+data class PreviewInfo(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val artworkUrl: String? = null,
+    val download: ScreenLink? = null,
+)
+
+data class ScreenLink(val pluginId: String, val screen: String, val args: JsonObject = JsonObject(emptyMap()))
 ```
 
 Tracks you play must belong to a source Rockbox knows: phone music, or a source that some plugin registered. Rockbox asks that source for the stream when the track plays. `playStream` plays a one-off stream that isn't in any library, such as a preview.
+
+- `playPreview` plays a preview the same way and labels it **Preview** in the player. `key` names the song (for example its web address). With `download` set, the mini player and the full player show a Download button that opens that plugin screen.
+- Call `previewDownloaded(key, track)` when that song has been downloaded into a library (`track` is its id there, such as a Navidrome song or a song on the phone). If the preview is still in the player, Rockbox swaps in the downloaded song at the same spot and keeps playing. Otherwise nothing happens.
+- Added in SDK 1.4.
 
 ### Settings and secrets
 

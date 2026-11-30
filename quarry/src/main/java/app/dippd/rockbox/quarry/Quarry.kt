@@ -42,6 +42,8 @@ import app.dippd.rockbox.sdk.History
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Kind
 import app.dippd.rockbox.sdk.PluginContext
+import app.dippd.rockbox.sdk.PreviewInfo
+import app.dippd.rockbox.sdk.ScreenLink
 import app.dippd.rockbox.sdk.StreamRequest
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.okhttp.okHttp
@@ -253,6 +255,7 @@ class QuarryCore(val ctx: PluginContext) {
         settings = ctx.settings,
         scope = appScope,
         report = { job, error -> reportDeviceSave(job, error) },
+        onSaved = { job, file -> file.mediaId?.let { previewReady(job, ItemId(Kind.TRACK, LOCAL_SOURCE, LOCAL_DEVICE, it.toString())) } },
     )
 
     private fun reportDeviceSave(job: JobOut, error: Throwable?) {
@@ -380,10 +383,29 @@ class QuarryCore(val ctx: PluginContext) {
                 ctx.ui.showMessage(it.userMessage)
                 return@launch
             }
+            val download = if (DOWNLOADS in plugins.value && features.value?.downloadsEnabled != false) {
+                ScreenLink(DOWNLOADS, "download", JsonObject(mapOf("result" to JsonPrimitive(QJson.encodeToString(SearchResultOut.serializer(), result)))))
+            } else {
+                null
+            }
+            val subtitle = result.artists.joinToString(", ").ifBlank { result.uploader.orEmpty() }
             withContext(Dispatchers.Main) {
-                ctx.player.playStream(request, result.title, result.artists.joinToString(", ").ifBlank { result.uploader.orEmpty() }, result.thumbnail)
+                ctx.player.playPreview(request, PreviewInfo(result.url, result.title, subtitle, result.thumbnail, download))
             }
         }
+    }
+
+    private val previewJobs = ConcurrentHashMap<String, String>()
+
+    fun watchPreview(url: String, job: JobOut) {
+        if (job.kind != "track") return
+        if (previewJobs.size >= MAX_PREVIEW_JOBS) previewJobs.clear()
+        previewJobs[job.id] = url
+    }
+
+    private fun previewReady(job: JobOut, track: ItemId) {
+        val key = previewJobs.remove(job.id) ?: return
+        ctx.player.previewDownloaded(key, track)
     }
 
     private var foldersJob: Job? = null
@@ -487,7 +509,9 @@ class QuarryCore(val ctx: PluginContext) {
                 if (job.status == "done" && job.target == "library") {
                     job.navidromeSongId?.let { songsChanged(listOf(it)) }
                     job.navidromePlaylistId?.let { playlistChanged(it) }
+                    job.navidromeSongId?.let { trackId(it) }?.let { previewReady(job, it) }
                 }
+                if (!job.isActive && job.status != "done") previewJobs.remove(job.id)
             }
             else -> Unit
         }
@@ -540,6 +564,9 @@ class QuarryCore(val ctx: PluginContext) {
         const val TYPE = "quarry"
         const val CORE = "quarry"
         const val DOWNLOADS = "quarry-downloads"
+        private const val MAX_PREVIEW_JOBS = 50
+        private const val LOCAL_SOURCE = "local"
+        private const val LOCAL_DEVICE = "device"
         const val DISCOVERY = "quarry-discovery"
         const val TOGETHER = "quarry-together"
         const val TOOLS = "quarry-tools"

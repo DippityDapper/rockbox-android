@@ -92,6 +92,7 @@ import app.dippd.music.ui.stats.StatsScreen
 import app.dippd.music.ui.sync.SyncScreen
 import app.dippd.rockbox.sdk.HostUi
 import app.dippd.rockbox.sdk.ItemId
+import app.dippd.rockbox.sdk.ScreenLink
 import app.dippd.rockbox.sdk.ShareHandler
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.ui.ArtworkModels
@@ -133,6 +134,7 @@ fun AppRoot(container: AppContainer) {
 @Composable
 private fun MainScreen(container: AppContainer) {
     val nav = rememberNavController()
+    val openScreen: (ScreenLink) -> Unit = { nav.navigate(PluginScreenRoute(it.pluginId, it.screen, it.args.toString())) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var menuTrack by remember { mutableStateOf<Track?>(null) }
@@ -230,7 +232,7 @@ private fun MainScreen(container: AppContainer) {
             bottomBar = {
                 if (!fullScreen) {
                     Column {
-                        MiniPlayer(onOpen = { nav.navigate(NowPlayingRoute) })
+                        MiniPlayer(onOpen = { nav.navigate(NowPlayingRoute) }, onOpenScreen = openScreen)
                         NavigationBar {
                             visibleTabs.forEach { tab ->
                                 NavigationBarItem(
@@ -308,7 +310,7 @@ private fun MainScreen(container: AppContainer) {
                     if (id != null) CollectionScreen(id, r.title)
                 }
                 composable<NowPlayingRoute> {
-                    NowPlayingScreen(onBack = { nav.popBackStack() }, onQueue = { nav.navigate(QueueRoute) }, onSongMenu = { menuTrack = it })
+                    NowPlayingScreen(onBack = { nav.popBackStack() }, onQueue = { nav.navigate(QueueRoute) }, onSongMenu = { menuTrack = it }, onOpenScreen = openScreen)
                 }
                 composable<QueueRoute> { QueueScreen(onBack = { nav.popBackStack() }) }
                 composable<EqualizerRoute> { EqualizerScreen(onBack = { nav.popBackStack() }) }

@@ -31,14 +31,16 @@ data class NowPlaying(
     val durationMs: Long = 0,
     val hasNext: Boolean = false,
     val hasPrevious: Boolean = false,
-    val isPreview: Boolean = false,
+    val previewToken: String? = null,
     val error: String? = null,
 
     val track: Track? = null,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val index: Int = 0,
-)
+) {
+    val isPreview: Boolean get() = previewToken != null
+}
 
 class QueueEntry(
     val index: Int,
@@ -201,6 +203,22 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
         }
     }
 
+    fun replacePreview(tokens: Set<String>, item: MediaItem) = withController { c ->
+        for (i in 0 until c.mediaItemCount) {
+            val id = c.getMediaItemAt(i).mediaId
+            if (!id.startsWith(MediaItems.PREVIEW_PREFIX) || id.removePrefix(MediaItems.PREVIEW_PREFIX) !in tokens) continue
+            if (i != c.currentMediaItemIndex) {
+                c.replaceMediaItem(i, item)
+                continue
+            }
+            val ended = c.playbackState == Player.STATE_ENDED
+            val position = if (ended) 0L else c.currentPosition
+            c.replaceMediaItem(i, item)
+            c.seekTo(i, position)
+            if (ended) c.pause()
+        }
+    }
+
     private fun withController(block: (MediaController) -> Unit) {
         scope.launch { block(controller()) }
     }
@@ -219,7 +237,7 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
             durationMs = player.duration.takeIf { it > 0 } ?: 0L,
             hasNext = player.hasNextMediaItem(),
             hasPrevious = player.mediaItemCount > 0,
-            isPreview = item?.mediaId?.startsWith(MediaItems.PREVIEW_PREFIX) == true,
+            previewToken = item?.mediaId?.takeIf { it.startsWith(MediaItems.PREVIEW_PREFIX) }?.removePrefix(MediaItems.PREVIEW_PREFIX),
             error = player.playerError?.let { PlaybackErrors.message.value ?: PlaybackErrors.FALLBACK },
             track = MediaItems.trackOf(item),
             shuffle = player.shuffleModeEnabled,

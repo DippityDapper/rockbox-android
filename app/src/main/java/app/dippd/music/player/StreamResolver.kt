@@ -14,6 +14,7 @@ import app.dippd.music.library.LibraryService
 import app.dippd.music.library.LocalSource
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Quality
+import app.dippd.rockbox.sdk.ScreenLink
 import app.dippd.rockbox.sdk.StreamContext
 import app.dippd.rockbox.sdk.StreamRequest
 import kotlinx.coroutines.Dispatchers
@@ -25,15 +26,21 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 class PreviewRegistry {
-    private val requests = ConcurrentHashMap<String, StreamRequest.Http>()
+    private class Entry(val request: StreamRequest.Http, val key: String?, val download: ScreenLink?)
 
-    fun put(request: StreamRequest.Http): String {
+    private val entries = ConcurrentHashMap<String, Entry>()
+
+    fun put(request: StreamRequest.Http, key: String? = null, download: ScreenLink? = null): String {
         val token = Integer.toHexString(request.url.hashCode()) + "-" + System.nanoTime().toString(36)
-        requests[token] = request
+        entries[token] = Entry(request, key, download)
         return token
     }
 
-    fun get(token: String): StreamRequest.Http? = requests[token]
+    fun get(token: String): StreamRequest.Http? = entries[token]?.request
+
+    fun download(token: String): ScreenLink? = entries[token]?.download
+
+    fun tokens(key: String): Set<String> = entries.filterValues { it.key == key }.keys.toSet()
 }
 
 @OptIn(UnstableApi::class)

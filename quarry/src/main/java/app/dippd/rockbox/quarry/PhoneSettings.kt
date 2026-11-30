@@ -15,7 +15,7 @@ enum class PhoneFeature(val key: String, val title: String, val summary: String)
     UPLOADS("phone.uploads", "Uploads", "Upload songs from this phone to your server"),
     FIXES("phone.fixes", "Fixes", "Suggest tag fixes"),
     LYRICS("phone.lyrics", "Lyrics from LRCLIB", "Look up lyrics for songs that have none"),
-    DISCOVERY("phone.discovery", "Discovery", "Recommendations and new music on Home"),
+    DISCOVERY("phone.discovery", "Discovery", "The Discover tab: recommendations and new music"),
     TOGETHER("phone.together", "Listen together", "Rooms where friends hear what you play"),
     ;
 

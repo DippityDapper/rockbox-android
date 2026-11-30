@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,16 +25,21 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -46,9 +52,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,9 +78,11 @@ import app.dippd.rockbox.quarry.ui.InitialQuery
 import app.dippd.rockbox.quarry.ui.ListenTogetherScreen
 import app.dippd.rockbox.quarry.ui.LoadNote
 import app.dippd.rockbox.quarry.ui.Note
+import app.dippd.rockbox.quarry.ui.OnlineAlbumScreen
 import app.dippd.rockbox.quarry.ui.OnlineMixScreen
 import app.dippd.rockbox.quarry.ui.PeopleScreen
 import app.dippd.rockbox.quarry.ui.ProvidersScreen
+import app.dippd.rockbox.quarry.ui.QuarryErrorBox
 import app.dippd.rockbox.quarry.ui.QuarrySetup
 import app.dippd.rockbox.quarry.ui.ResultRow
 import app.dippd.rockbox.quarry.ui.SIGN_IN_EXPIRED
@@ -533,7 +543,7 @@ private fun audioPart(resolver: ContentResolver, t: Track): MultipartBody.Part {
     return MultipartBody.Part.createFormData("file", name, body)
 }
 
-private const val RECOMMENDED_ON_HOME = 6
+private const val RECOMMENDED_SHOWN = 8
 
 class QuarryDiscoveryPlugin : Plugin {
     override val info = PluginInfo(
@@ -551,7 +561,8 @@ class QuarryDiscoveryPlugin : Plugin {
     override fun onCreate(ctx: PluginContext, registry: Registry) {
         val core = Quarry.core.also { this.core = it }
         core.pluginOn(info.id, true)
-        registry.slot(Slot.HomeSection(id = "online", title = "From the web", order = 30) { scope -> DiscoveryHome(core, scope) })
+        registry.slot(Slot.NavEntry(id = "discover", label = "Discover", icon = Icons.Default.Explore, screen = "discover", order = 40))
+        registry.slot(Slot.Screen(id = "discover", title = "Discover") { scope, _ -> Gate(core, scope, "Discover") { DiscoverScreen(core, scope.ui) } })
         registry.slot(Slot.Screen(id = "online-mix", title = "Discover online") { scope, a ->
             Gate(core, scope) {
                 val open = rememberDownloadOpener(core, scope.ui)
@@ -562,6 +573,18 @@ class QuarryDiscoveryPlugin : Plugin {
                     onBack = { scope.back() },
                     onDownload = open,
                 )
+            }
+        })
+        registry.slot(Slot.Screen(id = "online-album", title = "Album") { scope, a ->
+            Gate(core, scope) {
+                val open = rememberDownloadOpener(core, scope.ui)
+                val json = a.str("result")
+                val album = remember(json) { json?.let { runCatching { QJson.decodeFromString(SearchResultOut.serializer(), it) }.getOrNull() } }
+                if (album == null) {
+                    QuarryErrorBox("Couldn't open this album.")
+                    return@Gate
+                }
+                OnlineAlbumScreen(album, onBack = { scope.back() }, onDownload = open)
             }
         })
         registry.slot(
@@ -593,40 +616,99 @@ class QuarryDiscoveryPlugin : Plugin {
 
     private data class DiscoveryData(val charts: List<SearchResultOut>, val releases: List<SearchResultOut>)
 
+    private class Feed {
+        var key by mutableStateOf<String?>(null)
+        var data by mutableStateOf<DiscoveryData?>(null)
+        var dataError by mutableStateOf<String?>(null)
+        var recommended by mutableStateOf<List<SearchResultOut>?>(null)
+        var recommendedError by mutableStateOf<String?>(null)
+        val complete: Boolean get() = data != null && recommended != null
+    }
+
+    private val feed = Feed()
+
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun DiscoveryHome(core: QuarryCore, scope: SlotScope) {
-        val connection by core.connection.collectAsStateWithLifecycle()
-        val signedIn by core.signedIn.collectAsStateWithLifecycle()
+    private fun DiscoverScreen(core: QuarryCore, ui: HostUi) {
         val discovery = core.rememberEnabled(PhoneFeature.DISCOVERY)
-        if (connection == null || !signedIn || !discovery) return
+        var attempt by rememberSaveable { mutableIntStateOf(0) }
+        val refresh: () -> Unit = {
+            core.forgetDiscovery()
+            attempt++
+        }
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Discover") },
+                    actions = { if (discovery) IconButton(onClick = refresh) { Icon(Icons.Default.Refresh, "Refresh") } },
+                )
+            },
+        ) { padding ->
+            Box(Modifier.padding(padding).fillMaxSize()) {
+                if (discovery) DiscoverFeed(core, ui, attempt, refresh) else DiscoveryOff(core)
+            }
+        }
+    }
+
+    @Composable
+    private fun DiscoveryOff(core: QuarryCore) {
+        val features by core.features.collectAsStateWithLifecycle()
+        val meFailed by core.meFailed.collectAsStateWithLifecycle()
+        var attempt by remember { mutableIntStateOf(0) }
+        val loaded = features
+        if (loaded == null) {
+            LaunchedEffect(attempt) { core.refreshMe() }
+            LoadNote(failed = meFailed) { attempt++ }
+            return
+        }
+        val onServer = PhoneFeature.DISCOVERY.onServer(loaded)
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(if (onServer) "Discovery is off on this phone." else "Discovery is off on your server.", textAlign = TextAlign.Center)
+            if (onServer) TextButton(onClick = { core.phone.set(PhoneFeature.DISCOVERY, true) }) { Text("Turn on") }
+        }
+    }
+
+    @Composable
+    private fun DiscoverFeed(core: QuarryCore, ui: HostUi, attempt: Int, onRetry: () -> Unit) {
+        val connection by core.connection.collectAsStateWithLifecycle()
         val sourcesOff by core.phone.sourcesOff.collectAsStateWithLifecycle()
         val chipsOff by core.phone.chipsOff.collectAsStateWithLifecycle()
         val off = sourcesOff + chipsOff
-        var data by remember { mutableStateOf<DiscoveryData?>(null) }
-        var dataError by remember { mutableStateOf<String?>(null) }
-        var recommended by remember { mutableStateOf<List<SearchResultOut>?>(null) }
-        var recommendedError by remember { mutableStateOf<String?>(null) }
-        var attempt by remember { mutableIntStateOf(0) }
-        LaunchedEffect(connection?.id, off, attempt) {
-            val country = Locale.getDefault().country.ifBlank { "ZZ" }
-            val charts = async { apiCall { core.popularNow(country) } }
-            val releases = async { apiCall { core.newReleases() } }
-            val c = charts.await()
-            val r = releases.await()
-            dataError = if (c.isFailure && r.isFailure) c.exceptionOrNull()?.userMessage else null
-            data = DiscoveryData(c.getOrDefault(emptyList()), r.getOrDefault(emptyList()))
+        val key = listOf(connection?.id.orEmpty(), off.sorted().joinToString(","), attempt.toString()).joinToString("|")
+        LaunchedEffect(key) {
+            if (feed.key == key && feed.complete) return@LaunchedEffect
+            if (feed.key != key) {
+                feed.recommended = null
+                feed.recommendedError = null
+            }
+            feed.key = key
+            launch {
+                val country = Locale.getDefault().country.ifBlank { "ZZ" }
+                val charts = async { apiCall { core.popularNow(country) } }
+                val releases = async { apiCall { core.newReleases() } }
+                val c = charts.await()
+                val r = releases.await()
+                feed.dataError = if (c.isFailure && r.isFailure) c.exceptionOrNull()?.userMessage else null
+                feed.data = DiscoveryData(c.getOrDefault(emptyList()), r.getOrDefault(emptyList()))
+            }
+            launch {
+                val result = apiCall { core.recommendedSongs() }
+                feed.recommendedError = result.exceptionOrNull()?.userMessage
+                feed.recommended = result.getOrDefault(emptyList())
+            }
         }
-        LaunchedEffect(connection?.id, off, attempt) {
-            recommended = null
-            recommendedError = null
-            val result = apiCall { core.recommendedSongs() }
-            recommendedError = result.exceptionOrNull()?.userMessage
-            recommended = result.getOrDefault(emptyList())
-        }
-        val open = rememberDownloadOpener(core, scope.ui)
-        val tap: (SearchResultOut) -> Unit = open ?: { r -> if (!r.isCollection) core.preview(r) }
-        Column {
-            SectionTitle("From the web")
+        val data = feed.data
+        val dataError = feed.dataError
+        val recommended = feed.recommended
+        val recommendedError = feed.recommendedError
+        val open = rememberDownloadOpener(core, ui)
+        val preview: (SearchResultOut) -> Unit = { r -> core.preview(r) }
+        val openAlbum: (SearchResultOut) -> Unit = { r -> ui.open("online-album", args("result" to QJson.encodeToString(SearchResultOut.serializer(), r))) }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             DiscoverySourceChips(core, setOf("similar", "charts", "releases"))
             val failed = dataError ?: recommendedError
             if (dataError != null && recommendedError != null && failed != null) {
@@ -639,17 +721,17 @@ class QuarryDiscoveryPlugin : Plugin {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = {
-                        core.forgetDiscovery()
-                        attempt++
-                    }) { Text("Try again", maxLines = 1) }
+                    TextButton(onClick = onRetry) { Text("Try again", maxLines = 1) }
                 }
                 return@Column
             }
-            RecommendedSongs(recommended, onSeeAll = { scope.ui.open("online-mix", args("title" to "Recommended songs")) }, onPreview = { core.preview(it) }, onOpen = open)
+            RecommendedSongs(recommended, onSeeAll = { ui.open("online-mix", args("title" to "Recommended songs")) }, onPreview = preview, onOpen = open)
             data?.let { d ->
-                OnlineShelf("New releases from artists you play", d.releases, tap)
-                OnlineShelf("Popular now", d.charts, tap)
+                OnlineShelf("New releases from artists you play", d.releases, preview, openAlbum, open)
+                OnlineShelf("Popular now", d.charts, preview, openAlbum, open)
+                if (recommended?.isEmpty() == true && d.releases.isEmpty() && d.charts.isEmpty()) {
+                    Note("Nothing here yet. Play and like a few songs, or turn on another source above.", Modifier.padding(16.dp))
+                }
             }
         }
     }
@@ -675,17 +757,32 @@ class QuarryDiscoveryPlugin : Plugin {
             )
             return
         }
-        songs.take(RECOMMENDED_ON_HOME).forEach { r -> ResultRow(r, onPreview = { onPreview(r) }, onDownload = onOpen?.let { o -> { o(r) } }) }
+        songs.take(RECOMMENDED_SHOWN).forEach { r -> ResultRow(r, onPreview = { onPreview(r) }, onDownload = onOpen?.let { o -> { o(r) } }) }
     }
 
     @Composable
-    private fun OnlineShelf(title: String, items: List<SearchResultOut>, onClick: (SearchResultOut) -> Unit) {
+    private fun OnlineShelf(
+        title: String,
+        items: List<SearchResultOut>,
+        onPreview: (SearchResultOut) -> Unit,
+        onAlbum: (SearchResultOut) -> Unit,
+        onDownload: ((SearchResultOut) -> Unit)?,
+    ) {
         if (items.isEmpty()) return
         SectionTitle(title)
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(items, key = { it.source + ":" + it.id }) { r ->
-                Column(Modifier.width(150.dp).clickable { onClick(r) }.padding(4.dp)) {
-                    UrlImage(r.thumbnail, modifier = Modifier.fillMaxWidth().aspectRatio(1f), size = 150.dp)
+                val album = r.isCollection
+                val tile = Modifier.width(150.dp).clickable(onClickLabel = if (album) "Open" else "Preview") { if (album) onAlbum(r) else onPreview(r) }
+                Column(tile.padding(4.dp)) {
+                    Box {
+                        UrlImage(r.thumbnail, modifier = Modifier.fillMaxWidth().aspectRatio(1f), size = 150.dp)
+                        if (!album && onDownload != null && r.unplayable == null) {
+                            FilledTonalIconButton(onClick = { onDownload(r) }, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(36.dp)) {
+                                Icon(Icons.Default.Download, "Download", Modifier.size(20.dp))
+                            }
+                        }
+                    }
                     Text(r.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     Text(
                         listOfNotNull(r.artists.joinToString(", ").ifBlank { null }, r.year?.toString(), if (r.inLibrary.isNotEmpty()) "In library" else null).joinToString(" · "),

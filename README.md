@@ -34,7 +34,7 @@ A plugin is a separate app. Anyone can write one and share it, with nothing to m
 
 - Search YouTube Music, YouTube, SoundCloud and more, preview, and download to your library or phone.
 - Share a link from another app to download it.
-- Popular now and new releases, online mixes.
+- A **Discover** tab: recommended songs, popular now and new releases from artists you play, with a preview before you download.
 - Listen together, accounts for family and friends.
 - Fixes inbox for tags, smart playlists, server admin.
 - Each phone picks its own sources (for search and recommendations) and features under **Settings → Quarry → On this phone**. Admins set what the server allows for everyone.

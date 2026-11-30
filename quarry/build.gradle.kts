@@ -24,8 +24,8 @@ android {
         applicationId = "app.dippd.rockbox.quarry"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.1.9"
+        versionCode = 11
+        versionName = "0.1.10"
         manifestPlaceholders["rockboxSdkMajor"] = sdkMajor
         manifestPlaceholders["rockboxSdkMinor"] = sdkMinor
         manifestPlaceholders["updateRepo"] = providers.gradleProperty("updateRepo").get()

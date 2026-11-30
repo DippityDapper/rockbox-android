@@ -53,6 +53,7 @@ object PlaybackErrors {
         }
     }
 
+    @OptIn(UnstableApi::class)
     fun isFormatError(error: PlaybackException): Boolean =
         error.errorCode in UNSUPPORTED_CODES || error.errorCode in MALFORMED_CODES || causes(error).any { it is ParserException }
 

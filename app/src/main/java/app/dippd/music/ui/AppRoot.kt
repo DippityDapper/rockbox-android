@@ -188,8 +188,7 @@ private fun MainScreen(container: AppContainer) {
                 is HostEvent.Open -> nav.navigate(PluginScreenRoute(event.pluginId, event.screen, event.args.toString()))
                 is HostEvent.OpenItem -> nav.navigate(ItemRoute(event.id.toString(), ""))
                 is HostEvent.Removed -> {
-                    var guard = nav.currentBackStack.value.size
-                    while (guard-- > 0 && nav.currentBackStack.value.any { it.belongsTo(event.pluginId) }) {
+                    while (nav.currentBackStackEntry?.belongsTo(event.pluginId) == true) {
                         if (!nav.popBackStack()) break
                     }
                 }

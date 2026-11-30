@@ -95,7 +95,13 @@ class IdMigration(
             for (d in db.downloads().forConnection(connection)) {
                 val next = r.download(d)
                 if (next == d) continue
-                if (next.trackId != d.trackId) db.downloads().delete(listOf(d.trackId))
+                if (next.trackId != d.trackId) {
+                    db.downloads().delete(listOf(d.trackId))
+                    if (db.downloads().get(next.trackId) != null) {
+                        changed++
+                        continue
+                    }
+                }
                 db.downloads().upsert(next)
                 changed++
             }
@@ -124,8 +130,22 @@ class IdMigration(
         }
         rewriteQueue(r)
         renameLyrics(connection, r)
-        Log.i(TAG, "Moved $changed saved items to new ids for $connection")
+        val swept = sweep(connection)
+        Log.i(TAG, "Moved $changed saved items to new ids for $connection, removed $swept leftover files")
         changed
+    }
+
+    private suspend fun sweep(connection: String): Int {
+        val rows = db.downloads().allNow()
+        val audio = rows.mapNotNull { it.path?.let { p -> File(p).absolutePath } }.toSet()
+        val covers = rows.mapNotNull { it.coverPath?.let { p -> File(p).absolutePath } }.toSet()
+        val cutoff = System.currentTimeMillis() - SWEEP_GRACE_MS
+        val dir = offlineFolder(connection)
+        fun leftover(f: File, keep: Set<String>) = f.isFile && !f.name.endsWith(".part") && f.lastModified() < cutoff && f.absolutePath !in keep
+        var removed = 0
+        dir.listFiles()?.filter { leftover(it, audio) }?.forEach { if (it.delete()) removed++ }
+        File(dir, "covers").listFiles()?.filter { leftover(it, covers) }?.forEach { if (it.delete()) removed++ }
+        return removed
     }
 
     private fun rewriteQueue(r: Rekey) {
@@ -157,5 +177,6 @@ class IdMigration(
 
     companion object {
         private const val TAG = "IdMigration"
+        private const val SWEEP_GRACE_MS = 10 * 60_000L
     }
 }

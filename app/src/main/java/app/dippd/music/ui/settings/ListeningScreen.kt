@@ -35,7 +35,7 @@ fun ListeningScreen(onBack: () -> Unit) {
     Scaffold(topBar = { TopAppBar(title = { Text("Listening history") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
-                "Made for you and discovery learn your taste from what you play, like and rate. Choose where they look.",
+                "Recommendations learn from what you play, like and rate. Choose which sources count.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
@@ -50,13 +50,13 @@ fun ListeningScreen(onBack: () -> Unit) {
                             }
                         }
                     },
-                    summary = if (s.sharesStats) s.summary else listOf(s.summary, "Its plugin doesn't share listening stats").filter { it.isNotBlank() }.joinToString("\n"),
+                    summary = if (s.sharesStats) s.summary else listOf(s.summary, "Doesn't share listening stats").filter { it.isNotBlank() }.joinToString("\n"),
                     enabled = s.sharesStats,
                 )
             }
             Text(
-                if (prefs.scrobble) "Plays on this phone are also sent to your server, so a song played here is counted once, not twice."
-                else "Sending plays to your server is off, so plays on this phone are added to the server's counts.",
+                if (prefs.scrobble) "Plays here also go to your server, so they count once."
+                else "Send plays is off, so plays here are added to your server's counts.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),

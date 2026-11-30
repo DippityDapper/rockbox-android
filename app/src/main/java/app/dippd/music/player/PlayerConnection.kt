@@ -10,6 +10,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.dippd.rockbox.sdk.Track
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,14 +40,16 @@ data class NowPlaying(
     val index: Int = 0,
 )
 
-data class QueueEntry(
+class QueueEntry(
     val index: Int,
     val mediaId: String,
     val title: String,
     val artist: String?,
     val artworkUri: Uri?,
-    val track: Track?,
-)
+    private val trackJson: String?,
+) {
+    val track: Track? by lazy(LazyThreadSafetyMode.PUBLICATION) { trackJson?.let { MediaItems.decodeTrack(it) } }
+}
 
 class PlayerConnection(private val context: Context, private val scope: CoroutineScope) {
     private val _state = MutableStateFlow(NowPlaying())
@@ -56,6 +60,9 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
 
     private var controller: MediaController? = null
     private val connectLock = Mutex()
+    private var errorWatcher: Job? = null
+    private val pendingTracks = LinkedHashMap<String, Track>()
+    private var trackFlush: Job? = null
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -64,12 +71,17 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.value = _state.value.copy(error = PlaybackErrors.message.value ?: error.cause?.message ?: error.message ?: error.errorCodeName)
+            _state.value = _state.value.copy(error = PlaybackErrors.message.value ?: PlaybackErrors.FALLBACK)
         }
     }
 
     private suspend fun controller(): MediaController = connectLock.withLock {
-        controller?.let { return it }
+        controller?.let { existing ->
+            if (existing.isConnected) return existing
+            existing.removeListener(listener)
+            existing.release()
+            controller = null
+        }
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         MediaController.Builder(context, token).buildAsync().await().also {
             it.addListener(listener)
@@ -81,8 +93,8 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
 
     fun connect() {
         scope.launch { controller() }
-
-        scope.launch {
+        if (errorWatcher?.isActive == true) return
+        errorWatcher = scope.launch {
             PlaybackErrors.message.collect { msg -> if (msg != null && _state.value.error != null) _state.value = _state.value.copy(error = msg) }
         }
     }
@@ -172,9 +184,20 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
         it.clearMediaItems()
     }
 
-    fun updateTrack(track: Track) = withController { c ->
-        for (i in 0 until c.mediaItemCount) {
-            if (MediaItems.idOf(c.getMediaItemAt(i)) == track.id) c.replaceMediaItem(i, MediaItems.track(track))
+    fun updateTrack(track: Track) {
+        scope.launch {
+            pendingTracks[track.id.toString()] = track
+            if (trackFlush?.isActive == true) return@launch
+            trackFlush = scope.launch {
+                delay(TRACK_BATCH_MS)
+                val c = controller()
+                val updates = pendingTracks.toMap()
+                pendingTracks.clear()
+                for (i in 0 until c.mediaItemCount) {
+                    val fresh = updates[c.getMediaItemAt(i).mediaId] ?: continue
+                    c.replaceMediaItem(i, MediaItems.track(fresh))
+                }
+            }
         }
     }
 
@@ -197,7 +220,7 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
             hasNext = player.hasNextMediaItem(),
             hasPrevious = player.mediaItemCount > 0,
             isPreview = item?.mediaId?.startsWith(MediaItems.PREVIEW_PREFIX) == true,
-            error = player.playerError?.let { PlaybackErrors.message.value ?: it.cause?.message ?: it.message },
+            error = player.playerError?.let { PlaybackErrors.message.value ?: PlaybackErrors.FALLBACK },
             track = MediaItems.trackOf(item),
             shuffle = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
@@ -214,8 +237,12 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
                 title = item.mediaMetadata.title?.toString() ?: "",
                 artist = item.mediaMetadata.artist?.toString(),
                 artworkUri = item.mediaMetadata.artworkUri,
-                track = MediaItems.trackOf(item),
+                trackJson = item.mediaMetadata.extras?.getString(MediaItems.EXTRA_TRACK),
             )
         }
+    }
+
+    private companion object {
+        const val TRACK_BATCH_MS = 500L
     }
 }

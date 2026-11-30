@@ -4,6 +4,7 @@ import app.dippd.music.connections.ConnectionStore
 import app.dippd.music.data.db.AppDatabase
 import app.dippd.music.data.db.trackFromJson
 import app.dippd.music.data.prefs.Prefs
+import app.dippd.music.ui.common.withoutName
 import app.dippd.rockbox.sdk.Capability
 import app.dippd.rockbox.sdk.Track
 import kotlinx.coroutines.CancellationException
@@ -34,7 +35,7 @@ class ListeningHistory(
         for (c in connections.all.value) {
             val source = library.sourceFor(c.type) ?: continue
             val stats = runCatching { Capability.STATS in source.capabilities(c.id) }.getOrDefault(false)
-            add(Source(c.id, c.name, listOf(source.name, c.summary).filter { it.isNotBlank() }.joinToString(" · "), stats))
+            add(Source(c.id, c.name, listOf(source.name, withoutName(c.summary, c.name)).filter { it.isNotBlank() }.joinToString(" · "), stats))
         }
     }
 

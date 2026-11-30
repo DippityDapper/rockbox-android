@@ -27,15 +27,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.dippd.music.data.db.DownloadState
+import app.dippd.music.offline.DownloadSummary
 import app.dippd.music.offline.KeepRules
+import app.dippd.music.player.StreamResolver
 import app.dippd.music.ui.common.LocalBrowseNav
 import app.dippd.music.ui.common.PlayShuffleButtons
 import app.dippd.music.ui.common.TrackItem
 import app.dippd.music.ui.common.appContainer
 import app.dippd.music.ui.common.play
+import app.dippd.music.ui.common.plural
 import app.dippd.music.ui.sync.syncedAgo
 import app.dippd.rockbox.sdk.Capability
 import app.dippd.rockbox.sdk.Collection
@@ -52,40 +56,46 @@ import kotlinx.coroutines.launch
 fun DownloadedTab() {
     val container = appContainer()
     val nav = LocalBrowseNav.current
-    val all by container.offline.all.collectAsStateWithLifecycle(emptyList())
+    val summary by container.offline.summary.collectAsStateWithLifecycle(DownloadSummary())
+    val working by container.offline.working.collectAsStateWithLifecycle(false)
     val bytes by container.offline.totalBytes.collectAsStateWithLifecycle(0L)
     val rules by container.db.keepRules().all().collectAsStateWithLifecycle(emptyList())
     val offline by container.isOffline.collectAsStateWithLifecycle()
     val active by container.connections.active.collectAsStateWithLifecycle()
+    val prefs by container.prefs.prefs.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val metered = remember(context) { StreamResolver.meteredCheck(context) }
     var pickRules by remember { mutableStateOf(false) }
 
-    val done = all.filter { it.state == DownloadState.DONE }
-    val pending = all.filter { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING }
-    val failed = all.filter { it.state == DownloadState.FAILED }
-    val tracks = done.mapNotNull { it.track() }
+    val tracks = summary.tracks
+    val pending = summary.pending
     val canKeep = !offline && Capability.DOWNLOAD in container.library.capabilities()
 
     LazyColumn {
         item {
             Column(Modifier.padding(16.dp)) {
-                Text("${songCount(done.size)} · ${formatBytes(bytes)} on this phone", style = MaterialTheme.typography.titleMedium)
-                if (pending.isNotEmpty()) {
-                    if (offline) {
-                        Text("${pending.size} waiting to download when your server is back", style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        Text("Downloading: ${pending.size} left", style = MaterialTheme.typography.bodySmall)
-                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                if (summary.done > 0) Text("${songCount(summary.done)} · ${formatBytes(bytes)} on this phone", style = MaterialTheme.typography.titleMedium)
+                if (pending > 0) {
+                    when {
+                        offline -> Text("$pending waiting for your server", style = MaterialTheme.typography.bodySmall)
+                        working -> {
+                            Text("Downloading: $pending left", style = MaterialTheme.typography.bodySmall)
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                        }
+                        prefs.downloadOnWifiOnly && metered() -> Text("$pending waiting for Wi-Fi", style = MaterialTheme.typography.bodySmall)
+                        else -> Text("$pending waiting to download", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (tracks.isNotEmpty()) PlayShuffleButtons(tracks, Modifier.padding(top = 8.dp))
             }
         }
-        if (failed.isNotEmpty()) {
+        if (summary.failed > 0) {
             item {
+                val error = summary.firstError
                 ListItem(
                     leadingContent = { Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error) },
-                    headlineContent = { Text("${failed.size} downloads failed") },
-                    supportingContent = { Text(failed.first().error ?: "") },
+                    headlineContent = { Text("${plural(summary.failed, "download")} failed") },
+                    supportingContent = error?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
                     trailingContent = { TextButton(onClick = { container.appScope.launch { container.offline.retryFailed() } }) { Text("Retry") } },
                 )
             }
@@ -100,7 +110,7 @@ fun DownloadedTab() {
         if (rules.isEmpty()) {
             item {
                 Text(
-                    "Liked songs, playlists and more can stay on the phone automatically: new songs download, removed ones go.",
+                    "Keep liked songs and playlists on this phone and up to date.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
@@ -110,14 +120,14 @@ fun DownloadedTab() {
             item(key = "rule-${r.id}") {
                 ListItem(
                     leadingContent = { Icon(Icons.Default.OfflinePin, null) },
-                    headlineContent = { Text(r.name) },
-                    supportingContent = { Text(if (r.lastSyncAt > 0) "Checked ${syncedAgo(r.lastSyncAt)}" else "Not checked yet") },
+                    headlineContent = { Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(if (r.lastSyncAt > 0) "Synced ${syncedAgo(r.lastSyncAt)}" else "Not synced yet") },
                     modifier = Modifier.clickable { ItemId.parse(r.collectionId)?.let { nav.openItem(it, r.name) } },
                 )
             }
         }
         item { SectionTitle("Songs") }
-        if (tracks.isEmpty()) item { EmptyBox("Nothing downloaded yet. Use “Download to this phone” in a song's menu, or the download button on albums and playlists.") }
+        if (tracks.isEmpty()) item { EmptyBox("Nothing downloaded yet. Use the download button on any song, album or playlist.") }
         items(tracks.size, key = { "dl-${tracks[it].id}" }) { i -> TrackItem(tracks[i], onClick = { container.play(tracks, i) }) }
     }
 
@@ -131,7 +141,7 @@ fun DownloadedTab() {
                     Collection(ItemId(Kind.FOLDER, source.id, c.id, Folders.LIKED), "Liked songs"),
                     Collection(ItemId(Kind.FOLDER, source.id, c.id, Folders.NEWEST), "Recently added (100 songs)"),
                     Collection(ItemId(Kind.FOLDER, source.id, c.id, Folders.FREQUENT), "Most played (100 songs)"),
-                    Collection(ItemId(Kind.FOLDER, source.id, c.id, Folders.RANDOM_SONGS), "A fresh random mix (50 songs)"),
+                    Collection(ItemId(Kind.FOLDER, source.id, c.id, Folders.RANDOM_SONGS), "Random mix (50 songs)"),
                 )
             }
         }
@@ -164,10 +174,10 @@ fun DownloadedTab() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(checked = on, onCheckedChange = null)
-                            Text(choice.title, Modifier.padding(start = 8.dp))
+                            Text(choice.title, Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Text("Playlists and albums: use the download button on them.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    Text("For albums and playlists, use their download button.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 }
             },
             confirmButton = { TextButton(onClick = { pickRules = false }) { Text("Done") } },

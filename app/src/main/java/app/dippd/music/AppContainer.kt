@@ -9,6 +9,7 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import app.dippd.music.connections.ConnectionStore
+import app.dippd.music.connections.PluginSecrets
 import app.dippd.music.data.NetworkMonitor
 import app.dippd.music.data.Notifications
 import app.dippd.music.data.db.AppDatabase
@@ -35,8 +36,10 @@ import app.dippd.music.plugins.BuiltInPlugins
 import app.dippd.music.plugins.HostServices
 import app.dippd.music.plugins.PluginHost
 import app.dippd.music.sync.SyncService
+import app.dippd.music.ui.home.DismissedNotices
 import app.dippd.music.updates.UpdateManager
 import app.dippd.rockbox.sdk.Artwork
+import app.dippd.rockbox.sdk.Connection
 import app.dippd.rockbox.sdk.History
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Kind
@@ -53,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -226,6 +230,8 @@ class AppContainer(val app: Application) {
 
     val sharedText = MutableStateFlow<String?>(null)
 
+    val dismissedNotices by lazy { DismissedNotices(app) }
+
     val openUpdates = MutableStateFlow(false)
 
     @Volatile
@@ -233,6 +239,25 @@ class AppContainer(val app: Application) {
 
     suspend fun resolveTrack(id: ItemId): Track? =
         db.downloads().get(id.toString())?.track() ?: runCatching { library.item(id) as? Track }.getOrNull()
+
+    suspend fun setDownloadOnWifiOnly(wifiOnly: Boolean) {
+        prefs.update { it.copy(downloadOnWifiOnly = wifiOnly) }
+        prefs.prefs.first { it.downloadOnWifiOnly == wifiOnly }
+        KeepRules.schedule(app, wifiOnly)
+        offline.start(replace = true)
+    }
+
+    suspend fun removeConnection(connection: Connection) {
+        val removed = connections.all.value.filter { it.linkedTo == connection.id } + connection
+        removed.forEach { c ->
+            plugins.connectionTypes().firstOrNull { it.value.id == c.type }?.let { t ->
+                plugins.guarded(t.pluginId) { t.value.onRemoved(c) }
+            }
+            runCatching { PluginSecrets(app, c.pluginId).put("connection.${c.id}", null) }
+            db.keepRules().everything().filter { it.connectionId == c.id }.forEach { db.keepRules().delete(it.id) }
+        }
+        connections.remove(connection.id)
+    }
 
     init {
         plugins = PluginHost(app, appScope, { hostServices }, { BuiltInPlugins.all() })
@@ -254,6 +279,9 @@ class AppContainer(val app: Application) {
         }
         appScope.launch {
             connections.active.map { it?.id }.collect { network.check() }
+        }
+        appScope.launch {
+            connections.signedIn.collect { library.signedIn(it) }
         }
     }
 }

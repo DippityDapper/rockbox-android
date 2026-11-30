@@ -1,5 +1,6 @@
 package app.dippd.rockbox.mixes
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -19,17 +21,18 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,11 +61,14 @@ class MixesPlugin : Plugin {
     override val info = PluginInfo(
         id = "mixes",
         name = "Mixes",
-        summary = "Mixes made from your plays, likes and ratings: for you, top artists, genres, deep cuts and more.",
+        summary = "Mixes from your plays, likes and ratings.",
         version = "1.0",
     )
 
     private lateinit var recommender: Recommender
+    private val instance = Integer.toHexString(System.identityHashCode(this))
+
+    private class Built(val at: Long, val recs: Recommendations)
 
     override fun onCreate(ctx: PluginContext, registry: Registry) {
         recommender = Recommender(ctx.library, ctx.history)
@@ -79,14 +85,22 @@ class MixesPlugin : Plugin {
     @Composable
     private fun MadeForYou(ctx: PluginContext, scope: SlotScope) {
         val active by ctx.connections.active.collectAsStateWithLifecycle()
-        val loader = rememberLoader("mixes-home-${active?.id}") { recommender.recommend() }
+        val loader = rememberLoader("mixes-home-$instance-${active?.id}") { Built(System.currentTimeMillis(), recommender.recommend()) }
         val state by loader.state.collectAsStateWithLifecycle()
-        val recs = (state as? LoadState.Ready)?.data ?: return
+        LaunchedEffect(loader) {
+            val stale = when (val s = loader.state.value) {
+                is LoadState.Ready -> System.currentTimeMillis() - s.data.at > HOME_REFRESH_MS
+                is LoadState.Error -> true
+                LoadState.Loading -> false
+            }
+            if (stale) loader.reload(quiet = true)
+        }
+        val recs = (state as? LoadState.Ready)?.data?.recs ?: return
         if (recs.mixes.isEmpty()) return
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("Made for you", Modifier.weight(1f))
-                TextButton(onClick = { scope.ui.open("topics") }, modifier = Modifier.padding(end = 8.dp)) { Text("More") }
+                TextButton(onClick = { scope.ui.open("topics") }, modifier = Modifier.padding(end = 8.dp)) { Text("See all") }
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(recs.mixes.take(10), key = { it.id }) { mix -> MixCard(mix) { ctx.player.play(mix.songs) } }
@@ -111,16 +125,13 @@ class MixesPlugin : Plugin {
                 LazyColumn(Modifier.padding(padding), contentPadding = PaddingValues(bottom = 24.dp)) {
                     item {
                         Text(
-                            if (recs.personal) "Built from your plays, likes and ratings on your server and on this phone. New shuffles each time."
-                            else "There's no listening history yet. Play some music and these get personal.",
+                            if (recs.personal) "Based on what you play, like and rate." else "Play some music to make these personal.",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
-                    if (recs.topArtists.isNotEmpty()) {
-                        item { TasteRow("Your top artists", recs.topArtists.take(8)) }
-                        item { TasteRow("Your top genres", recs.topGenres.take(8)) }
-                    }
+                    if (recs.topArtists.isNotEmpty()) item { TasteRow("Your top artists", recs.topArtists.take(8)) }
+                    if (recs.topGenres.isNotEmpty()) item { TasteRow("Your top genres", recs.topGenres.take(8)) }
                     TOPIC_TITLES.forEach { (topic, title) ->
                         val mixes = recs.mixes.filter { it.topic == topic }
                         if (mixes.isNotEmpty()) {
@@ -130,11 +141,11 @@ class MixesPlugin : Plugin {
                                     modifier = Modifier.clickable { ctx.player.play(mix.songs) },
                                     leadingContent = { ArtworkImage(mix.artwork, size = 56.dp) },
                                     headlineContent = { Text(mix.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    supportingContent = { Text("${mix.basis} · ${songCount(mix.songs.size)}", maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                                    supportingContent = { Text("${mix.basis} · ${songCount(mix.songs.size)}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                     trailingContent = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(onClick = { ctx.player.play(mix.songs) }) { Icon(Icons.Default.PlayArrow, "Play") }
-                                            IconButton(onClick = { ctx.player.play(mix.songs.shuffled()) }) { Icon(Icons.Default.Shuffle, "Shuffle") }
+                                            IconButton(onClick = { ctx.player.play(mix.songs) }) { Icon(Icons.Default.PlayArrow, "Play ${mix.title}") }
+                                            IconButton(onClick = { ctx.player.play(mix.songs.shuffled()) }) { Icon(Icons.Default.Shuffle, "Shuffle ${mix.title}") }
                                         }
                                     },
                                 )
@@ -151,7 +162,17 @@ class MixesPlugin : Plugin {
         Column(Modifier.padding(vertical = 4.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp))
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(names) { AssistChip(onClick = {}, label = { Text(it) }) }
+                items(names) { name ->
+                    Surface(shape = MaterialTheme.shapes.small, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 200.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -160,7 +181,7 @@ class MixesPlugin : Plugin {
     private fun MixCard(mix: Mix, onClick: () -> Unit) {
         Column(Modifier.width(160.dp).clickable(onClick = onClick).padding(4.dp)) {
             Box {
-                ArtworkImage(mix.artwork, modifier = Modifier.fillMaxWidth().aspectRatio(1f), size = 160.dp, pixels = 400)
+                ArtworkImage(mix.artwork, modifier = Modifier.fillMaxWidth().aspectRatio(1f), size = 160.dp)
                 Icon(
                     Icons.Default.PlayCircle,
                     "Play",
@@ -174,6 +195,8 @@ class MixesPlugin : Plugin {
     }
 
     private companion object {
+        const val HOME_REFRESH_MS = 5 * 60_000L
+
         val TOPIC_TITLES = linkedMapOf(
             MixTopic.GENERAL to "For you",
             MixTopic.ARTISTS to "Your artists",

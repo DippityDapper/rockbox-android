@@ -70,7 +70,7 @@ fun QueueScreen(onBack: () -> Unit) {
                 val current = i == now.index
                 val dragging = i == draggingIndex
 
-                val unavailable = offline && entry.track?.id?.let { id -> id.source != "local" && container.offline.pathFor(id) == null } ?: true
+                val unavailable = offline && app.dippd.rockbox.sdk.ItemId.parse(entry.mediaId)?.let { id -> id.source != "local" && container.offline.pathFor(id) == null } ?: true
                 ListItem(
                     leadingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -110,7 +110,7 @@ fun QueueScreen(onBack: () -> Unit) {
                             color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                     },
                     supportingContent = {
-                        Text(if (unavailable) "Not downloaded, can't play offline" else entry.artist.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (unavailable) "Not downloaded" else entry.artist.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     trailingContent = {
                         IconButton(onClick = { container.player.removeAt(i) }, enabled = !current) { Icon(Icons.Default.Close, "Remove") }

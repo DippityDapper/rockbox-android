@@ -59,6 +59,8 @@ import app.dippd.music.ui.common.LocalBrowseNav
 import app.dippd.music.ui.common.LocalShowMessage
 import app.dippd.music.ui.common.NameDialog
 import app.dippd.music.ui.common.PlayShuffleButtons
+import app.dippd.music.ui.common.ReloadWhenChanged
+import app.dippd.music.ui.common.shortMessage
 import app.dippd.music.ui.common.TrackItem
 import app.dippd.music.ui.common.TrackLeading
 import app.dippd.music.ui.common.UiMessage
@@ -96,7 +98,8 @@ suspend fun loadCollection(container: AppContainer, id: ItemId, offline: Boolean
         return CollectionPage(header, OfflineViews.browse(container, id), false)
     }
     val header = container.library.item(id) as? Collection
-    val page = container.library.browse(id, Page(0, 500))
+    val wholeList = id.kind == Kind.PLAYLIST || (id.kind == Kind.FOLDER && id.key == Folders.LIKED)
+    val page = if (wholeList) container.library.allTracksOf(id) else container.library.browse(id, Page(0, 500))
     var items = page.items
     if (id.kind == Kind.FOLDER && id.key == Folders.LIKED && id.source != LocalCollections.SOURCE) {
         items = items + container.library.collections.likedTracks().filter { t -> items.none { it.id == t.id } }
@@ -112,7 +115,8 @@ fun CollectionScreen(id: ItemId, title: String) {
     val showMessage = LocalShowMessage.current
     val offline by container.isOffline.collectAsStateWithLifecycle()
     val version by container.library.playlistsVersion.collectAsStateWithLifecycle()
-    val loader = rememberLoader("item-$id-$offline") { loadCollection(container, id, offline) }
+    val loader = rememberLoader("item-$id") { loadCollection(container, id, container.isOffline.value) }
+    ReloadWhenChanged(loader, "$offline")
     LaunchedEffect(version) { if (version > 0 && id.kind == Kind.PLAYLIST) loader.reload(quiet = true) }
     val scope = rememberCoroutineScope()
     val starred by container.library.starred.collectAsStateWithLifecycle()
@@ -134,7 +138,7 @@ fun CollectionScreen(id: ItemId, title: String) {
     val page = (state as? app.dippd.rockbox.sdk.ui.LoadState.Ready)?.data
     val header = page?.header
     val tracks = page?.items?.filterIsInstance<Track>().orEmpty()
-    val editable = !offline && id.kind == Kind.PLAYLIST && header?.readOnly == false && (Capability.PLAYLISTS in caps)
+    val editable = !offline && id.kind == Kind.PLAYLIST && header?.readOnly == false && page?.hasMore == false && (Capability.PLAYLISTS in caps)
 
     Scaffold(
         topBar = {
@@ -150,7 +154,7 @@ fun CollectionScreen(id: ItemId, title: String) {
                             scope.launch {
                                 runCatching { container.library.editPlaylist(id, PlaylistEdit.Replace(edits.map { it.id })) }
                                     .onSuccess { loader.reload(quiet = true) }
-                                    .onFailure { showMessage(UiMessage(it.message ?: "Couldn't save the playlist")) }
+                                    .onFailure { showMessage(UiMessage(it.shortMessage("Couldn't save the playlist"))) }
                             }
                         }) { Icon(Icons.Default.Check, "Save") }
                         return@TopAppBar
@@ -160,7 +164,7 @@ fun CollectionScreen(id: ItemId, title: String) {
                         IconButton(onClick = {
                             scope.launch {
                                 runCatching { container.library.setCollectionLiked(id, !liked) }
-                                    .onFailure { showMessage(UiMessage(it.message ?: "Couldn't change it")) }
+                                    .onFailure { showMessage(UiMessage(it.shortMessage("Couldn't change it"))) }
                             }
                         }) { Icon(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (liked) "Unlike" else "Like") }
                     }
@@ -172,7 +176,7 @@ fun CollectionScreen(id: ItemId, title: String) {
                                     showMessage(UiMessage("No longer kept on this phone"))
                                 } else {
                                     KeepRules.keep(container, header)
-                                    showMessage(UiMessage("Keeping “${header.title}” on this phone. New songs download automatically."))
+                                    showMessage(UiMessage("Kept on this phone. New songs download automatically."))
                                 }
                             }
                         }) { Icon(if (kept != null) Icons.Default.OfflinePin else Icons.Default.DownloadForOffline, if (kept != null) "Stop keeping downloaded" else "Keep downloaded") }
@@ -224,7 +228,7 @@ fun CollectionScreen(id: ItemId, title: String) {
             scope.launch {
                 runCatching { container.library.editPlaylist(id, PlaylistEdit.Rename(name)) }
                     .onSuccess { loader.reload(quiet = true) }
-                    .onFailure { showMessage(UiMessage(it.message ?: "Couldn't rename it")) }
+                    .onFailure { showMessage(UiMessage(it.shortMessage("Couldn't rename it"))) }
             }
         }
     }
@@ -232,14 +236,14 @@ fun CollectionScreen(id: ItemId, title: String) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete “${p.title}”?") },
-            text = { Text("The playlist is deleted. The songs stay in your library.") },
+            text = { Text("The songs stay in your library.") },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     scope.launch {
                         runCatching { container.library.deletePlaylist(id) }
                             .onSuccess { nav.back() }
-                            .onFailure { showMessage(UiMessage(it.message ?: "Couldn't delete it")) }
+                            .onFailure { showMessage(UiMessage(it.shortMessage("Couldn't delete it"))) }
                     }
                 }) { Text("Delete") }
             },
@@ -271,6 +275,8 @@ private fun CollectionContent(container: AppContainer, id: ItemId, title: String
                     header?.title ?: title,
                     style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 header?.owner?.let { owner ->
@@ -279,6 +285,8 @@ private fun CollectionContent(container: AppContainer, id: ItemId, title: String
                         owner.name,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = if (ownerId != null) Modifier.clickable { nav.openItem(ownerId, owner.name) } else Modifier,
                     )
                 }
@@ -287,7 +295,7 @@ private fun CollectionContent(container: AppContainer, id: ItemId, title: String
                     (header?.extras?.get("genre") as? JsonPrimitive)?.content,
                     if (tracks.isNotEmpty()) songCount(tracks.size) else null,
                     formatDurationMs(tracks.sumOf { it.durationMs ?: 0 }.takeIf { it > 0 }).ifEmpty { null },
-                    if (header?.readOnly == true && id.kind == Kind.PLAYLIST) "read-only" else null,
+                    if (header?.readOnly == true && id.kind == Kind.PLAYLIST) "Read-only" else null,
                 )
                 if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
                 if (tracks.isNotEmpty()) PlayShuffleButtons(tracks, Modifier.padding(top = 12.dp))
@@ -341,7 +349,7 @@ private fun CollectionContent(container: AppContainer, id: ItemId, title: String
                 items(collections, key = { "c-${it.id}" }) { c -> app.dippd.music.ui.common.CollectionRow(c, onClick = { nav.openItem(c.id, c.title) }) }
             }
         }
-        if (tracks.isEmpty() && collections.isEmpty()) item { EmptyBox("Nothing here", Modifier.padding(32.dp)) }
+        if (tracks.isEmpty() && collections.isEmpty()) item { EmptyBox("Nothing here yet", Modifier.padding(32.dp)) }
     }
 }
 

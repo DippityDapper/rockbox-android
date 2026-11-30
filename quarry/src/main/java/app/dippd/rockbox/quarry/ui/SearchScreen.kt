@@ -43,18 +43,19 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.dippd.rockbox.quarry.QuarryCore
 import app.dippd.rockbox.quarry.api.apiCall
+import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.api.ResolveOut
 import app.dippd.rockbox.quarry.api.SearchOut
 import app.dippd.rockbox.quarry.api.SearchResultOut
 import app.dippd.rockbox.quarry.api.ProviderOut
 import app.dippd.rockbox.sdk.ui.EmptyBox
-import app.dippd.rockbox.sdk.ui.ErrorBox
 import app.dippd.rockbox.sdk.ui.LoadState
 import app.dippd.rockbox.sdk.ui.LoadingBox
 import app.dippd.rockbox.sdk.ui.UrlImage as RemoteImage
 import app.dippd.rockbox.sdk.ui.Tag
 import app.dippd.rockbox.quarry.quarry
 import app.dippd.rockbox.sdk.ui.formatDuration
+import app.dippd.rockbox.sdk.ui.songCount
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,7 +65,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 val SOURCE_LABELS = linkedMapOf("youtube_music" to "YouTube Music", "youtube" to "YouTube", "soundcloud" to "SoundCloud")
-val KINDS = listOf("song", "video", "album", "playlist")
+val KINDS = listOf("song" to "Songs", "video" to "Videos", "album" to "Albums", "playlist" to "Playlists")
 
 val providerNames = androidx.compose.runtime.mutableStateMapOf<String, String>().apply { putAll(SOURCE_LABELS) }
 
@@ -82,7 +83,7 @@ data class SearchUi(
     val sources: Set<String> = emptySet(),
     val kind: String = "song",
     val results: LoadState<SearchOut>? = null,
-        val resolved: LoadState<ResolveOut>? = null,
+    val resolved: LoadState<ResolveOut>? = null,
 )
 
 class SearchViewModel(private val container: QuarryCore) : ViewModel() {
@@ -126,13 +127,13 @@ class SearchViewModel(private val container: QuarryCore) : ViewModel() {
             if (q.startsWith("http://") || q.startsWith("https://")) {
                 _ui.update { it.copy(results = null, resolved = LoadState.Loading) }
                 val r = apiCall { container.musicApi.resolve(q) }
-                _ui.update { it.copy(resolved = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.message ?: "Failed") })) }
+                _ui.update { it.copy(resolved = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.userMessage) })) }
             } else {
                 _ui.update { it.copy(resolved = null, results = LoadState.Loading) }
                 val all = loaded.await()
                 val phoneOff = container.phone.sourcesOff.value
                 if (all == null && phoneOff.isNotEmpty()) {
-                    _ui.update { it.copy(results = LoadState.Error("Couldn't load the search providers")) }
+                    _ui.update { it.copy(results = LoadState.Error("Couldn't load the search providers.")) }
                     return@launch
                 }
                 val chosen = all.orEmpty().filter { it.id !in phoneOff && (ui.sources.isEmpty() || it.id in ui.sources) }
@@ -142,7 +143,7 @@ class SearchViewModel(private val container: QuarryCore) : ViewModel() {
                 }
                 val sources = if (ui.sources.isEmpty() && phoneOff.isEmpty()) null else chosen.joinToString(",") { it.id }
                 val r = apiCall { container.musicApi.search(q, sources, ui.kind) }
-                _ui.update { it.copy(results = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.message ?: "Failed") })) }
+                _ui.update { it.copy(results = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.userMessage) })) }
             }
         }
     }
@@ -157,6 +158,8 @@ class SearchViewModel(private val container: QuarryCore) : ViewModel() {
 fun SearchScreen(onDownload: (DownloadTarget) -> Unit, onBack: (() -> Unit)? = null) {
     val container = quarry()
     val vm: SearchViewModel = viewModel { SearchViewModel(container) }
+    val features by container.features.collectAsStateWithLifecycle()
+    val download: ((DownloadTarget) -> Unit)? = onDownload.takeIf { features?.downloadsEnabled != false }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         val initial = InitialQuery.value
         if (initial.isNotBlank()) {
@@ -171,7 +174,7 @@ fun SearchScreen(onDownload: (DownloadTarget) -> Unit, onBack: (() -> Unit)? = n
         TopAppBar(title = { Text("Search online") }, navigationIcon = { onBack?.let { app.dippd.rockbox.sdk.ui.BackButton(it) } })
         OutlinedTextField(
             value = ui.query, onValueChange = { vm.setQuery(it) },
-            placeholder = { Text("Song, artist, or paste a link") },
+            placeholder = { Text("Song, artist or link", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -184,45 +187,44 @@ fun SearchScreen(onDownload: (DownloadTarget) -> Unit, onBack: (() -> Unit)? = n
             }
         }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            KINDS.forEachIndexed { i, kind ->
+            KINDS.forEachIndexed { i, (kind, label) ->
                 SegmentedButton(
                     selected = ui.kind == kind, onClick = { vm.setKind(kind) },
                     shape = SegmentedButtonDefaults.itemShape(index = i, count = KINDS.size),
-                ) { Text(kind) }
+                    icon = {},
+                ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium) }
             }
         }
         val active = ui.providers.filter { ui.sources.isEmpty() || it.id in ui.sources }
         val forKind = active.filter { ui.kind in it.kinds }
         if (ui.providers.isNotEmpty() && forKind.size < active.size) {
             Text(
-                if (forKind.isEmpty()) "None of the chosen providers search ${ui.kind}s."
-                else "${ui.kind.replaceFirstChar { it.uppercase() }}s come from ${forKind.joinToString { it.name }}.",
+                if (forKind.isEmpty()) "None of these providers have ${ui.kind}s."
+                else "Only ${forKind.joinToString { it.name }} have ${ui.kind}s.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp),
             )
+        }
+        if (download == null) {
+            Text(DOWNLOADS_OFF, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
 
         val resolved = ui.resolved
         val results = ui.results
         when {
-            resolved != null -> ResolvedLink(resolved, vm, onDownload)
-            results == null && ui.allOff -> EmptyBox(
-                "Every search provider is off on this phone. Turn one on in Settings › Quarry.\nPasting or sharing a link still works.",
-            )
-            results == null -> EmptyBox(
-                "Search ${ui.providers.joinToString { it.name }.ifEmpty { "online" }}, or paste a link.\nYou can also share a link to this app from apps like YouTube or SoundCloud.",
-            )
+            resolved != null -> ResolvedLink(resolved, vm, download)
+            results == null && ui.allOff -> EmptyBox("All providers are off on this phone. Turn one on in Settings › Quarry. Links still work.")
+            results == null -> EmptyBox("Search or paste a link. You can also share links here from YouTube or SoundCloud.")
             results is LoadState.Loading -> LoadingBox()
-            results is LoadState.Error -> ErrorBox(results.message, onRetry = { vm.search() })
+            results is LoadState.Error -> QuarryErrorBox(results.message, onRetry = { vm.search() })
             results is LoadState.Ready -> LazyColumn(Modifier.fillMaxSize()) {
                 results.data.errors.forEach { (source, error) ->
                     item(key = "err-$source") {
-                        Text("${providerName(source)}: $error", color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        ErrorText("${providerName(source)}: $error", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     }
                 }
                 if (results.data.results.isEmpty()) item { EmptyBox("No results") }
                 items(results.data.results, key = { it.source + ":" + it.id }) { r ->
-                    ResultRow(r, onPreview = { vm.preview(r) }, onDownload = { onDownload(DownloadTarget.FromResult(r)) })
+                    ResultRow(r, onPreview = { vm.preview(r) }, onDownload = download?.let { d -> { d(DownloadTarget.FromResult(r)) } })
                 }
             }
         }
@@ -230,27 +232,29 @@ fun SearchScreen(onDownload: (DownloadTarget) -> Unit, onBack: (() -> Unit)? = n
 }
 
 @Composable
-private fun ResolvedLink(state: LoadState<ResolveOut>, vm: SearchViewModel, onDownload: (DownloadTarget) -> Unit) {
+private fun ResolvedLink(state: LoadState<ResolveOut>, vm: SearchViewModel, onDownload: ((DownloadTarget) -> Unit)?) {
     when (state) {
         LoadState.Loading -> LoadingBox()
-        is LoadState.Error -> ErrorBox(state.message, onRetry = { vm.search() })
+        is LoadState.Error -> QuarryErrorBox(state.message, onRetry = { vm.search() })
         is LoadState.Ready -> {
             val r = state.data
             LazyColumn(Modifier.fillMaxSize()) {
                 if (r.kind == "playlist") {
                     item {
                         ListItem(
-                            supportingContent = { Text("${r.entries.size} tracks" + (r.uploader?.let { " · $it" } ?: "")) },
+                            supportingContent = { Text(listOfNotNull(songCount(r.entries.size), r.uploader).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             trailingContent = {
-                                Button(onClick = { onDownload(DownloadTarget.FromLink(r.url ?: vm.ui.value.query, r.title, isPlaylist = true)) }) { Text("Download all") }
+                                if (onDownload != null) {
+                                    Button(onClick = { onDownload(DownloadTarget.FromLink(r.url ?: vm.ui.value.query, r.title, isPlaylist = true)) }) { Text("Download all", maxLines = 1) }
+                                }
                             },
-                        ) { Text(r.title ?: "Playlist") }
+                        ) { Text(r.title ?: "Playlist", maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
                     items(r.entries, key = { it.source + ":" + it.id }) { e ->
-                        ResultRow(e, onPreview = { vm.preview(e) }, onDownload = { onDownload(DownloadTarget.FromResult(e)) })
+                        ResultRow(e, onPreview = { vm.preview(e) }, onDownload = onDownload?.let { d -> { d(DownloadTarget.FromResult(e)) } })
                     }
                 } else {
-                    r.track?.let { t -> item { ResultRow(t, onPreview = { vm.preview(t) }, onDownload = { onDownload(DownloadTarget.FromResult(t)) }) } }
+                    r.track?.let { t -> item { ResultRow(t, onPreview = { vm.preview(t) }, onDownload = onDownload?.let { d -> { d(DownloadTarget.FromResult(t)) } }) } }
                 }
             }
         }
@@ -259,13 +263,23 @@ private fun ResolvedLink(state: LoadState<ResolveOut>, vm: SearchViewModel, onDo
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun ResultRow(r: SearchResultOut, onPreview: () -> Unit, onDownload: () -> Unit) {
+fun ResultRow(r: SearchResultOut, onPreview: () -> Unit, onDownload: (() -> Unit)?) {
+    val tap: (() -> Unit)? = when {
+        r.unplayable != null -> null
+        onDownload != null -> onDownload
+        !r.isCollection -> onPreview
+        else -> null
+    }
     ListItem(
-        onClick = { if (r.unplayable == null) onDownload() },
+        onClick = { tap?.invoke() },
         supportingContent = {
             Column {
                 val who = r.artists.joinToString(", ").ifBlank { r.uploader.orEmpty() }
-                Text(listOfNotNull(who.ifBlank { null }, r.album, formatDuration(r.duration).ifEmpty { null }, r.trackCount?.let { "$it tracks" }).joinToString(" · "), maxLines = 1)
+                Text(
+                    listOfNotNull(who.ifBlank { null }, r.album, formatDuration(r.duration).ifEmpty { null }, r.trackCount?.let { songCount(it) }).joinToString(" · "),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 androidx.compose.foundation.layout.FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -273,10 +287,10 @@ fun ResultRow(r: SearchResultOut, onPreview: () -> Unit, onDownload: () -> Unit)
                 ) {
                     Tag(providerName(r.source))
                     if (r.inLibrary.isNotEmpty()) Tag("In library", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-                    if (r.snippet) Tag("Go+ · 30-sec clip", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                    if (r.snippet) Tag("30-sec clip", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                     if (r.unplayable != null) Tag("Can't play", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
                 }
-                r.unplayable?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 2.dp)) }
+                r.unplayable?.let { ErrorText(it, Modifier.padding(top = 2.dp)) }
             }
         },
         leadingContent = { RemoteImage(r.thumbnail, size = 56.dp) },
@@ -284,7 +298,7 @@ fun ResultRow(r: SearchResultOut, onPreview: () -> Unit, onDownload: () -> Unit)
             Row {
                 val playable = r.unplayable == null
                 if (!r.isCollection) IconButton(onClick = onPreview, enabled = playable) { Icon(Icons.Default.PlayCircle, "Preview") }
-                IconButton(onClick = onDownload, enabled = playable) { Icon(Icons.Default.Download, "Download") }
+                if (onDownload != null) IconButton(onClick = onDownload, enabled = playable) { Icon(Icons.Default.Download, "Download") }
             }
         },
     ) { Text(r.title, maxLines = 2, overflow = TextOverflow.Ellipsis) }

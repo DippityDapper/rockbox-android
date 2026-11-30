@@ -47,7 +47,7 @@ subprojects {
             if (leaks.isNotEmpty()) {
                 throw GradleException("Plugin $projectPath reaches into Rockbox internals:\n" + leaks.joinToString("\n") { "  $it" })
             }
-            val reference = Regex("""::(?!class\b)[a-z]""")
+            val reference = Regex("""::(?!class\b)[A-Za-z_]""")
             val references = sources.files
                 .filter { it.invariantSeparatorsPath.contains("/src/main/") }
                 .flatMap { f ->

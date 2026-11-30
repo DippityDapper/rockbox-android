@@ -6,6 +6,7 @@ import app.dippd.rockbox.quarry.api.apiCall
 import app.dippd.rockbox.quarry.api.RoomOut
 import app.dippd.rockbox.quarry.api.RoomStateIn
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 class ListenTogether(private val container: QuarryCore, private val scope: CoroutineScope) {
@@ -42,6 +44,14 @@ class ListenTogether(private val container: QuarryCore, private val scope: Corou
         val code = _room.value?.code ?: return
         apiCall { container.musicApi.leaveRoom(code) }
         stop("You left the room")
+    }
+
+    fun abandon() {
+        val code = _room.value?.code
+        stop(null)
+        if (code == null) return
+        val api = runCatching { container.musicApi }.getOrNull() ?: return
+        CoroutineScope(Dispatchers.IO).launch { withTimeoutOrNull(10_000) { apiCall { api.leaveRoom(code) } } }
     }
 
     private fun stop(reason: String?) {
@@ -104,7 +114,7 @@ class ListenTogether(private val container: QuarryCore, private val scope: Corou
         if (now?.id?.key != songId) {
             val id = container.trackId(songId) ?: return
             val track = runCatching { container.ctx.library.item(id) as? app.dippd.rockbox.sdk.Track }.getOrNull() ?: run {
-                _message.value = "Can't play “${state.title}”: it's not in a library you can use"
+                _message.value = "Can't play “${state.title}”. It's not in a library you can use."
                 return
             }
             player.play(listOf(track))

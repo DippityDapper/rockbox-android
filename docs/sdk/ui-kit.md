@@ -6,7 +6,7 @@ Package `app.dippd.rockbox.sdk.ui`. These composables match Rockbox's own screen
 
 | Composable | Use |
 |---|---|
-| `ArtworkImage(artwork, size = 48.dp, pixels = 300, shape)` | Artwork from any source, through Rockbox's cache and saved covers. Shows a music-note placeholder. |
+| `ArtworkImage(artwork, size = 48.dp, pixels, shape)` | Artwork from any source, through Rockbox's cache and saved covers. `pixels` defaults to the size on screen (at least 300). Shows a music-note placeholder. |
 | `UrlImage(url, size = 48.dp, shape)` | A plain image URL, for example a search result's thumbnail. |
 
 ## Rows
@@ -38,10 +38,10 @@ Loaded(loader) { albums ->
 }
 ```
 
-- `rememberLoader(key) { … }` runs the block in a ViewModel, so the result survives rotation. Call `loader.reload()` to run it again.
+- `rememberLoader(key) { … }` runs the block in a ViewModel, so the result survives rotation. Call `loader.reload()` to run it again. It cancels a load still running and uses the latest block.
 - `Loaded` shows `LoadingBox` while loading, `ErrorBox` with retry on failure, and your content when ready.
-- `loader.state` is a `StateFlow<LoadState<T>>` (`Loading`, `Ready`, `Error`) if you want to draw the states yourself.
-- `Throwable.friendlyMessage()` turns network exceptions into plain sentences.
+- `loader.state` is a `StateFlow<LoadState<T>>` (`Loading`, `Ready`, `Error(message, cause)`). `cause` is the exception, for example a `SignInRequiredException` if you want to draw the states yourself.
+- `Throwable.friendlyMessage()` turns exceptions into short plain sentences (network, timeout, unexpected answer, `Server error (502)`). It never shows parser text or class names.
 
 Use a key that includes your plugin id and whatever the data depends on, for example `"myplugin.album.$id"`.
 
@@ -54,7 +54,7 @@ For `Slot.SettingsPage` content:
 | `SettingsHeader(text)` | a group heading |
 | `SwitchRow(title, checked, onChange, summary, enabled)` | an on/off setting |
 | `LinkRow(title, summary, icon, onClick)` | opens something |
-| `ChoiceRow(title, options, selected, onSelect)` | one choice from a list, shown as a dialog |
+| `ChoiceRow(title, options, selected, onSelect)` | one choice from a list, shown as a scrolling dialog. A value not in the list shows as "Custom" |
 | `SliderRow(title, value, range, label, onChange)` | a number in a range |
 
 `BITRATES` is the list of quality choices Rockbox uses itself.
@@ -72,3 +72,5 @@ People can turn animations off under **Settings → Appearance → Animations**,
 - `formatBytes(bytes)`: `4.2 MB`
 - `formatTime(unixSeconds)`: a short local date and time
 - `songCount(n)`: `1 song`, `12 songs`
+- `fieldLabel(key)`: readable tag field names, `albumartist` → `Album artist`
+- `JsonElement.display()`: a value as text, `Empty` when blank

@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.music.sync.SyncService
 import app.dippd.music.sync.SyncStatus
@@ -44,17 +45,17 @@ fun SyncScreen(onBack: () -> Unit) {
     Scaffold(topBar = { TopAppBar(title = { Text("Sync") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
-                "Things that keep themselves up to date. They also run on their own every few hours.",
+                "These also sync on their own every few hours.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
             Button(onClick = { container.sync.runAll() }, enabled = !offline, modifier = Modifier.padding(horizontal = 16.dp)) {
                 Icon(Icons.Default.Sync, null)
-                Text("Sync everything", Modifier.padding(start = 8.dp))
+                Text("Sync all", Modifier.padding(start = 8.dp))
             }
             SyncRow(
                 title = "Keep downloaded",
-                summary = if (rules.isEmpty()) "Nothing kept yet" else "${rules.size} kept: ${rules.joinToString { it.name }}",
+                summary = if (rules.isEmpty()) "Nothing kept yet" else "${rules.size} kept",
                 icon = { Icon(Icons.Default.OfflinePin, null) },
                 status = status[SyncService.KEEP],
                 enabled = !offline && rules.isNotEmpty(),
@@ -62,7 +63,7 @@ fun SyncScreen(onBack: () -> Unit) {
             )
             SyncRow(
                 title = "Song details",
-                summary = "Names, artists, albums and covers saved with downloads, history and playlists on this phone",
+                summary = "Names and covers for downloads, history and playlists",
                 icon = { Icon(Icons.Default.Refresh, null) },
                 status = status[SyncService.DETAILS],
                 enabled = !offline,
@@ -88,13 +89,13 @@ private fun SyncRow(title: String, summary: String, icon: @Composable () -> Unit
     val result = when {
         status == null -> null
         status.running -> status.message ?: "Syncing…"
-        !status.ok -> "Problem: ${status.message ?: "it didn't finish"}"
+        !status.ok -> status.message?.takeIf { it.isNotBlank() && it != "Didn't finish" }?.let { "Failed: $it" } ?: "Didn't finish"
         else -> status.message
     }
     ListItem(
         leadingContent = icon,
-        headlineContent = { Text(title) },
-        supportingContent = { Text(listOfNotNull(summary.ifBlank { null }, last, result).joinToString("\n")) },
+        headlineContent = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(listOfNotNull(summary.ifBlank { null }, last, result).joinToString("\n"), maxLines = 4, overflow = TextOverflow.Ellipsis) },
         trailingContent = {
             if (status?.running == true) CircularProgressIndicator(Modifier.padding(8.dp)) else TextButton(onClick = onSync, enabled = enabled) { Text("Sync now") }
         },

@@ -176,7 +176,7 @@ fun CollectionRow(collection: Collection, onClick: () -> Unit) {
                 collection.subtitle,
                 if (collection.id.kind == Kind.PLAYLIST) collection.count?.let { songCount(it) } else null,
                 if (collection.id.kind == Kind.PLAYLIST) formatDurationMs(collection.durationMs).ifEmpty { null } else null,
-                if (collection.readOnly) "read-only" else null,
+                if (collection.readOnly) "Read-only" else null,
             )
             if (parts.isNotEmpty()) Text(parts.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
@@ -188,8 +188,8 @@ fun <T> Shelf(title: String, items: List<T>, onMore: (() -> Unit)? = null, card:
     if (items.isEmpty()) return
     Column(Modifier.padding(top = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            onMore?.let { TextButton(onClick = it) { Text("More") } }
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            onMore?.let { TextButton(onClick = it) { Text("See all") } }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(items) { card(it) }

@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.music.plugins.PluginEntry
 import app.dippd.music.plugins.PluginStatus
@@ -53,7 +54,7 @@ fun PluginDetailsScreen(id: String, onBack: () -> Unit, onOpenSettings: (pluginI
     var trusting by remember { mutableStateOf(false) }
     val updates by appContainer().updates.state.collectAsStateWithLifecycle()
 
-    Scaffold(topBar = { TopAppBar(title = { Text(entry?.name ?: "Plugin") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(entry?.name ?: "Plugin", maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         if (entry == null) {
             Column(
                 Modifier.padding(padding).fillMaxSize().padding(32.dp),
@@ -61,7 +62,7 @@ fun PluginDetailsScreen(id: String, onBack: () -> Unit, onOpenSettings: (pluginI
                 verticalArrangement = Arrangement.Center,
             ) {
                 Icon(Icons.Default.ExtensionOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("This plugin isn't installed any more.", Modifier.padding(top = 12.dp))
+                Text("This plugin isn't installed anymore.", Modifier.padding(top = 12.dp))
             }
             return@Scaffold
         }
@@ -81,7 +82,6 @@ fun PluginDetailsScreen(id: String, onBack: () -> Unit, onOpenSettings: (pluginI
                     title = "On",
                     checked = entry.status == PluginStatus.ON,
                     onChange = { host.setEnabled(entry, it) },
-                    summary = if (entry.status == PluginStatus.ON) "Its features are in Rockbox now" else "Its features are hidden",
                 )
             }
 
@@ -98,13 +98,13 @@ fun PluginDetailsScreen(id: String, onBack: () -> Unit, onOpenSettings: (pluginI
             }
 
             SettingsHeader("About")
-            Fact("Network", if (entry.usesNetwork) "Uses the internet" else "Works without the internet")
+            Fact("Network", if (entry.usesNetwork) "Uses the internet" else "Works offline")
             Fact("Outside services", entry.outsideServices.joinToString().ifBlank { "None" })
             if (entry.requires.isNotEmpty()) {
                 Fact("Needs", entry.requires.joinToString { req -> entries.firstOrNull { it.pluginId == req }?.name ?: req })
             }
-            entry.pluginId?.let { Fact("Plugin id", it) }
-            entry.packageName?.let { Fact("App", it) }
+            entry.pluginId?.let { Fact("Plugin ID", it) }
+            entry.packageName?.let { Fact("Package", it) }
             entry.fingerprint?.let { Fact("Developer key", it, monospace = true) }
         }
     }
@@ -116,8 +116,8 @@ fun PluginDetailsScreen(id: String, onBack: () -> Unit, onOpenSettings: (pluginI
             title = { Text("Trust ${entry.name}?") },
             text = {
                 Column {
-                    Text("A trusted plugin runs inside Rockbox and can see everything Rockbox can, including your server sign-ins. Only trust plugins from people you trust, the same as installing an app.")
-                    Text("App: ${entry.packageName}", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
+                    Text("A trusted plugin can see everything Rockbox can, including your server sign-ins. Only trust developers you know.")
+                    Text("Package: ${entry.packageName}", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
                     Text("Developer key:", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
                     Text(entry.fingerprint.orEmpty(), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 }
@@ -149,7 +149,7 @@ private fun StatusCard(entry: PluginEntry, onTrust: () -> Unit) {
             entry.detail?.let { Text(it, Modifier.padding(top = 4.dp)) }
             if (entry.status == PluginStatus.UNTRUSTED) {
                 Text(
-                    "Plugins signed by someone other than Rockbox's developer stay off until you trust them.",
+                    "Made by another developer. It stays off until you trust it.",
                     Modifier.padding(top = 4.dp),
                 )
                 FilledTonalButton(onClick = onTrust, modifier = Modifier.padding(top = 8.dp)) { Text("Trust…") }

@@ -9,7 +9,7 @@ import app.dippd.rockbox.sdk.Kind
 import app.dippd.rockbox.sdk.Track
 
 object OfflineViews {
-    suspend fun downloadedTracks(container: AppContainer): List<Track> = container.db.downloads().doneNow().mapNotNull { it.track() }
+    suspend fun downloadedTracks(container: AppContainer): List<Track> = container.offline.doneTracks()
 
     private fun List<Track>.inAlbumOrder() = sortedWith(compareBy({ it.discNo ?: 1 }, { it.trackNo ?: Int.MAX_VALUE }, { it.title }))
 

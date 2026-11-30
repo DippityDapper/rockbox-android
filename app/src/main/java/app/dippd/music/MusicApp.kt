@@ -32,7 +32,7 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
             container.plugins.ready.first { it }
             container.network.check()
             KeepRules.schedule(this@MusicApp, container.prefs.current.downloadOnWifiOnly)
-            container.sync.schedule()
+            container.sync.start()
             container.updates.refresh()
             UpdateWorker.schedule(this@MusicApp)
             container.updates.installDue()

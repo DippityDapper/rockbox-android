@@ -1,16 +1,12 @@
 package app.dippd.rockbox.quarry.data
 
-import app.dippd.rockbox.quarry.data.EventStream
-import app.dippd.rockbox.quarry.data.ServerEvent
-import app.dippd.rockbox.quarry.data.StreamItem
-import app.dippd.rockbox.quarry.api.apiCall
 import app.dippd.rockbox.quarry.api.JobOut
-import app.dippd.rockbox.quarry.api.MusicApi
+import app.dippd.rockbox.quarry.api.apiCall
+import app.dippd.rockbox.sdk.PluginSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -19,41 +15,52 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class DeviceDownloads(
-    private val events: EventStream,
-    private val api: () -> MusicApi,
-    private val saver: DeviceSaver,
+    private val items: Flow<StreamItem>,
+    private val fetch: suspend (String) -> JobOut,
+    private val saveFile: suspend (JobOut) -> String,
+    private val settings: PluginSettings,
     private val scope: CoroutineScope,
+    private val report: (JobOut, Throwable?) -> Unit,
 ) {
-    private val pending = MutableStateFlow<Set<String>>(emptySet())
+    private val pending = MutableStateFlow(read(PENDING))
 
-    private val _saved = MutableStateFlow<Map<String, String>>(emptyMap())
-    val saved: StateFlow<Map<String, String>> = _saved.asStateFlow()
-
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val messages: SharedFlow<String> = _messages
+    private val _saved = MutableStateFlow(read(SAVED))
+    val saved: StateFlow<Set<String>> = _saved.asStateFlow()
 
     private val lock = Mutex()
     private var collector: Job? = null
 
-    fun watch(jobId: String) {
-        pending.update { it + jobId }
-        if (collector?.isActive == true) return
-        collector = scope.launch {
-            events.items.collect { item ->
-                when (item) {
-                    StreamItem.Connected -> pending.value.forEach { id -> apiCall { api().download(id) }.onSuccess { resync(it) } }
-                    is StreamItem.Event -> (item.event as? ServerEvent.Job)?.let { handle(it.job) }
-                    is StreamItem.Disconnected -> Unit
-                }
-                if (pending.value.isEmpty()) collector?.cancel()
-            }
+    init {
+        if (pending.value.isNotEmpty()) listen()
+    }
+
+    fun watch(job: JobOut) {
+        pending.update { it + job.id }
+        persist()
+        scope.launch { resync(job) }
+        listen()
+    }
+
+    suspend fun save(job: JobOut): Result<Unit> = lock.withLock {
+        if (job.id in _saved.value) return Result.success(Unit)
+        apiCall { saveFile(job) }.map {
+            _saved.update { ids -> (ids + job.id).toList().takeLast(MAX_SAVED).toSet() }
+            persist()
         }
     }
 
-    suspend fun save(job: JobOut): Result<String> = lock.withLock {
-        _saved.value[job.id]?.let { return Result.success(it) }
-        apiCall { saver.save(api(), job) }
-            .onSuccess { where -> _saved.update { it + (job.id to where) } }
+    @Synchronized
+    private fun listen() {
+        if (collector?.isActive == true) return
+        collector = scope.launch {
+            items.collect { item ->
+                when (item) {
+                    StreamItem.Connected -> pending.value.forEach { id -> apiCall { fetch(id) }.onSuccess { resync(it) } }
+                    is StreamItem.Event -> (item.event as? ServerEvent.Job)?.let { handle(it.job) }
+                    is StreamItem.Disconnected -> Unit
+                }
+            }
+        }
     }
 
     private suspend fun resync(job: JobOut) {
@@ -63,12 +70,27 @@ class DeviceDownloads(
 
     private suspend fun handle(job: JobOut) {
         val watchedId = job.id.takeIf { it in pending.value } ?: job.parentId?.takeIf { it in pending.value } ?: return
-        if (job.kind == "track" && job.target == "device" && job.status == "done" && job.fileAvailable) {
+        if (job.kind == "track" && job.target == "device" && job.status == "done" && job.fileAvailable && job.id !in _saved.value) {
             save(job)
-                .onSuccess { _messages.emit("Saved to $it") }
-                .onFailure { _messages.emit("Couldn't save “${job.title ?: job.id}”: ${it.message}") }
+                .onSuccess { report(job, null) }
+                .onFailure { report(job, it) }
         }
-        val terminal = !job.isActive
-        if (terminal && job.id == watchedId) pending.update { it - watchedId }
+        if (!job.isActive && job.id == watchedId) {
+            pending.update { it - watchedId }
+            persist()
+        }
+    }
+
+    private fun read(key: String): Set<String> = settings.string(key).orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+    private fun persist() {
+        settings.putString(PENDING, pending.value.joinToString(","))
+        settings.putString(SAVED, _saved.value.joinToString(","))
+    }
+
+    companion object {
+        const val PENDING = "device.pending"
+        const val SAVED = "device.saved"
+        const val MAX_SAVED = 300
     }
 }

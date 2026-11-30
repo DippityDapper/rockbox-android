@@ -46,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -68,6 +69,7 @@ import app.dippd.music.ui.common.UiMessage
 import app.dippd.music.ui.connections.ConnectionSetupHost
 import app.dippd.music.ui.connections.ConnectionsScreen
 import app.dippd.music.ui.home.HomeScreen
+import app.dippd.music.ui.home.NoticeTarget
 import app.dippd.music.ui.library.CollectionScreen
 import app.dippd.music.ui.library.LibraryScreen
 import app.dippd.music.ui.player.MiniPlayer
@@ -157,7 +159,7 @@ private fun MainScreen(container: AppContainer) {
     fun handleShare(text: String) {
         val handlers = container.plugins.shareHandlers().filter { runCatching { it.value.accepts(text) }.getOrDefault(false) }
         when (handlers.size) {
-            0 -> showMessage(UiMessage("No plugin can open shared links. Plugins like Quarry add this."))
+            0 -> showMessage(UiMessage("Can't open this link. Turn on a plugin like Quarry."))
             1 -> scope.launch { container.plugins.guarded(handlers[0].pluginId) { handlers[0].value.handle(text, container.plugins.contextFor(handlers[0].pluginId)?.ui ?: hostUi) } }
             else -> shareChoices = text to handlers
         }
@@ -186,9 +188,10 @@ private fun MainScreen(container: AppContainer) {
                 is HostEvent.Open -> nav.navigate(PluginScreenRoute(event.pluginId, event.screen, event.args.toString()))
                 is HostEvent.OpenItem -> nav.navigate(ItemRoute(event.id.toString(), ""))
                 is HostEvent.Removed -> {
-                    val entry = nav.currentBackStackEntry
-                    val onIt = entry?.destination?.hasRoute(PluginScreenRoute::class) == true && entry.toRoute<PluginScreenRoute>().pluginId == event.pluginId
-                    if (onIt) nav.popBackStack()
+                    var guard = nav.currentBackStack.value.size
+                    while (guard-- > 0 && nav.currentBackStack.value.any { it.belongsTo(event.pluginId) }) {
+                        if (!nav.popBackStack()) break
+                    }
                 }
             }
         }
@@ -238,7 +241,7 @@ private fun MainScreen(container: AppContainer) {
                                         currentTabKey = tab.key
                                     },
                                     icon = { Icon(tab.icon, null) },
-                                    label = { Text(tab.label) },
+                                    label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                             }
                         }
@@ -277,6 +280,16 @@ private fun MainScreen(container: AppContainer) {
                         onSettings = { nav.navigate(SettingsRoute) },
                         onConnections = { nav.navigate(ConnectionsRoute) },
                         onUpdates = { nav.navigate(UpdatesRoute) },
+                        onNotice = { target ->
+                            when (target) {
+                                is NoticeTarget.Setup -> nav.navigate(ConnectionSetupRoute(target.type, target.connectionId))
+                                is NoticeTarget.PluginDetails -> nav.navigate(PluginDetailsRoute(target.routeId))
+                                is NoticeTarget.PluginScreen -> nav.navigate(PluginScreenRoute(target.pluginId, target.screen, target.args.toString()))
+                                NoticeTarget.Plugins -> nav.navigate(PluginsRoute)
+                                NoticeTarget.Servers -> nav.navigate(ConnectionsRoute)
+                                is NoticeTarget.SetPluginEnabled, is NoticeTarget.Dismiss -> Unit
+                            }
+                        },
                     )
                 }
                 composable<SearchRoute> { SearchScreen() }
@@ -353,7 +366,7 @@ private fun MainScreen(container: AppContainer) {
         shareChoices?.let { (text, handlers) ->
             AlertDialog(
                 onDismissRequest = { shareChoices = null },
-                title = { Text("Open the shared link with") },
+                title = { Text("Open link with") },
                 text = {
                     Column {
                         handlers.forEach { h ->
@@ -398,6 +411,12 @@ private class NavMotion {
     var tabSwitchAt = 0L
 
     fun isTabSwitch(): Boolean = SystemClock.uptimeMillis() - tabSwitchAt < TAB_SWITCH_WINDOW_MS
+}
+
+private fun NavBackStackEntry.belongsTo(pluginId: String): Boolean = when {
+    destination.hasRoute(PluginScreenRoute::class) -> toRoute<PluginScreenRoute>().pluginId == pluginId
+    destination.hasRoute(PluginSettingsRoute::class) -> toRoute<PluginSettingsRoute>().pluginId == pluginId
+    else -> false
 }
 
 private fun NavBackStackEntry.isSheet(): Boolean =

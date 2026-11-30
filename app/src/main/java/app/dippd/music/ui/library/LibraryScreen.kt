@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -19,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -51,6 +54,7 @@ import app.dippd.music.ui.common.NameDialog
 import app.dippd.music.ui.common.PlayShuffleButtons
 import app.dippd.music.ui.common.UiMessage
 import app.dippd.music.ui.common.appContainer
+import app.dippd.music.ui.common.shortMessage
 import app.dippd.music.ui.common.trackItems
 import app.dippd.music.ui.plugins.PluginTab
 import app.dippd.music.ui.plugins.rememberContributions
@@ -94,7 +98,7 @@ private sealed interface LibraryTab {
     }
 
     data object OnDevice : LibraryTab {
-        override val title = "On this device"
+        override val title = "Local files"
         override val key = "device"
     }
 
@@ -220,15 +224,39 @@ private fun PagedItems(state: PagedViewModel.State, onMore: () -> Unit, containe
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             items(collections, key = { it.id.toString() }) { c -> CollectionCard(c, onClick = { onOpen(c) }) }
-            if (state.hasMore) item { LaunchedEffect(collections.size) { onMore() } }
+            val error = state.error
+            when {
+                error != null -> item(span = { GridItemSpan(maxLineSpan) }) { MoreFailed(error, onMore) }
+                state.hasMore -> item { LaunchedEffect(collections.size) { onMore() } }
+            }
         }
     } else {
         LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
             if (tracks.isNotEmpty()) item { PlayShuffleButtons(tracks, Modifier.padding(16.dp)) }
             items(collections, key = { "c-${it.id}" }) { c -> CollectionRow(c, onClick = { onOpen(c) }) }
             trackItems(tracks, container)
-            if (state.hasMore) item { LaunchedEffect(state.items.size) { onMore() } }
+            val error = state.error
+            when {
+                error != null -> item { MoreFailed(error, onMore) }
+                state.hasMore -> item { LaunchedEffect(state.items.size) { onMore() } }
+            }
         }
+    }
+}
+
+@Composable
+private fun MoreFailed(error: String, onRetry: () -> Unit) {
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Some items didn't load: $error",
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onRetry) { Text("Retry") }
     }
 }
 
@@ -278,7 +306,7 @@ fun PlaylistsTab() {
             scope.launch {
                 runCatching { container.library.createPlaylist(name, emptyList()) }
                     .onSuccess { showMessage(UiMessage("Created $name")) }
-                    .onFailure { showMessage(UiMessage(it.message ?: "Couldn't create it")) }
+                    .onFailure { showMessage(UiMessage(it.shortMessage("Couldn't create it"))) }
             }
         }
     }

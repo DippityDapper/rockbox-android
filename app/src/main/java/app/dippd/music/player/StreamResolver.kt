@@ -17,6 +17,7 @@ import app.dippd.rockbox.sdk.Quality
 import app.dippd.rockbox.sdk.StreamContext
 import app.dippd.rockbox.sdk.StreamRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -44,12 +45,22 @@ class StreamResolver(
     private val metered: () -> Boolean,
     private val awaitPlugins: suspend () -> Unit,
 ) : ResolvingDataSource.Resolver {
+    private val cacheKeys = ConcurrentHashMap<String, MutableSet<String>>()
+
+    fun cacheKeysFor(uri: String): Set<String> = cacheKeys[uri]?.toSet().orEmpty()
+
+    private fun remember(original: Uri, request: StreamRequest.Http) {
+        if (cacheKeys.size > MAX_REMEMBERED) cacheKeys.clear()
+        cacheKeys.getOrPut(original.toString()) { ConcurrentHashMap.newKeySet() }.add(request.cacheKey ?: request.url)
+    }
+
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
         val uri = dataSpec.uri
         return when (uri.scheme) {
             MediaItems.TRACK_SCHEME -> resolveTrack(dataSpec, ItemId.parse(uri.schemeSpecificPart) ?: return dataSpec)
             MediaItems.PREVIEW_SCHEME -> {
                 val request = previews.get(uri.schemeSpecificPart) ?: throw IOException("This preview has expired")
+                remember(uri, request)
                 dataSpec.buildUpon().setUri(Uri.parse(request.url)).setHttpRequestHeaders(request.headers).setKey(request.cacheKey).build()
             }
             else -> dataSpec
@@ -78,9 +89,12 @@ class StreamResolver(
             }
         } catch (e: IOException) {
             throw e
+        } catch (e: TimeoutCancellationException) {
+            throw IOException("The server took too long to answer", e)
         } catch (e: Exception) {
-            throw IOException(e.message ?: "Can't play this song", e)
+            throw IOException(e.message?.takeIf { it.isNotBlank() } ?: "Can't play this song", e)
         }
+        if (request is StreamRequest.Http) remember(dataSpec.uri, request)
         return when (request) {
             is StreamRequest.Http -> dataSpec.buildUpon()
                 .setUri(Uri.parse(request.url))
@@ -93,6 +107,7 @@ class StreamResolver(
 
     companion object {
         private const val RESOLVE_TIMEOUT_MS = 20_000L
+        private const val MAX_REMEMBERED = 5_000
 
         fun meteredCheck(context: Context): () -> Boolean {
             val cm = context.getSystemService(ConnectivityManager::class.java)

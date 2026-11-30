@@ -71,6 +71,7 @@ import app.dippd.music.ui.common.UiMessage
 import app.dippd.music.ui.common.appContainer
 import app.dippd.rockbox.sdk.ui.formatDuration
 import app.dippd.music.ui.common.rememberArtworkColor
+import app.dippd.music.ui.common.shortMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -123,8 +124,8 @@ fun MiniPlayer(onOpen: () -> Unit) {
                 RemoteImage(now.artworkUri?.toString(), size = 40.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(now.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    val sub = now.error?.let { "Playback error: $it" }
-                        ?: if (now.isBuffering && now.isPreview) "Fetching preview… (the server downloads it first, a few seconds)"
+                    val sub = now.error?.let { "Can't play: $it" }
+                        ?: if (now.isBuffering && now.isPreview) "Loading preview…"
                         else now.artist.orEmpty()
                     Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                         color = if (now.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -228,7 +229,7 @@ fun NowPlayingScreen(
                     IconButton(onClick = {
                         scope.launch {
                             runCatching { container.library.setLiked(song, !liked) }
-                                .onFailure { showMessage(UiMessage(it.message ?: "Couldn't change the like")) }
+                                .onFailure { showMessage(UiMessage(it.shortMessage("Couldn't update liked songs"))) }
                         }
                     }) {
                         Icon(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (liked) "Unlike" else "Like",
@@ -236,8 +237,10 @@ fun NowPlayingScreen(
                     }
                 }
             }
-            now.error?.let { Text("Playback error: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            if (now.isBuffering && now.isPreview) Text("Fetching preview from the server…", style = MaterialTheme.typography.bodySmall)
+            now.error?.let {
+                Text("Can't play: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (now.isBuffering && now.isPreview) Text("Loading preview…", style = MaterialTheme.typography.bodySmall)
 
             val duration = now.durationMs.coerceAtLeast(1)
             Slider(

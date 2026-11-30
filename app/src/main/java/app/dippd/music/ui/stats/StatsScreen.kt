@@ -46,6 +46,7 @@ import app.dippd.music.ui.common.appContainer
 import app.dippd.rockbox.sdk.ui.rememberLoader
 import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.music.ui.common.LocalBrowseNav
+import app.dippd.music.ui.common.plural
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -89,8 +90,8 @@ private suspend fun AppContainer.stats(period: Period): Stats {
 }
 
 private fun hours(ms: Long): String {
-    val minutes = ms / 60_000
-    return if (minutes < 120) "$minutes minutes" else "${minutes / 60} hours"
+    val minutes = (ms / 60_000).toInt()
+    return if (minutes < 120) plural(minutes, "minute") else plural(minutes / 60, "hour")
 }
 
 @Composable
@@ -100,25 +101,27 @@ fun StatsScreen() {
     var period by rememberSaveable { mutableStateOf(Period.MONTH) }
     val loader = rememberLoader("stats-$period") { container.stats(period) }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Your listening") }, navigationIcon = { BackButton(nav.back) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Listening stats") }, navigationIcon = { BackButton(nav.back) }) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(Period.entries) { p -> FilterChip(selected = p == period, onClick = { period = p }, label = { Text(p.label) }) }
             }
             Loaded(loader) { s ->
                 if (s.plays == 0) {
-                    EmptyBox("No plays yet in this period. Songs count once you've heard half of them (or 4 minutes).")
+                    EmptyBox("No plays in this period yet.")
                     return@Loaded
                 }
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                     item {
                         Card(Modifier.fillMaxWidth().padding(16.dp)) {
                             Column(Modifier.padding(20.dp)) {
-                                Text("${s.plays} plays", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                Text(plural(s.plays, "play"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                                 Text("${hours(s.listenedMs)} of music", style = MaterialTheme.typography.titleMedium)
-                                s.artists.firstOrNull()?.name?.let { Text("Top artist: $it", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp)) }
-                                s.songs.firstOrNull()?.name?.let { Text("Top song: $it", style = MaterialTheme.typography.bodyLarge) }
-                                s.genres.firstOrNull()?.name?.let { Text("Top genre: $it", style = MaterialTheme.typography.bodyLarge) }
+                                s.artists.firstOrNull()?.name?.let {
+                                    Text("Top artist: $it", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                                }
+                                s.songs.firstOrNull()?.name?.let { Text("Top song: $it", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                s.genres.firstOrNull()?.name?.let { Text("Top genre: $it", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }
@@ -155,7 +158,7 @@ private fun RankRow(index: Int, row: CountRow, showCover: Boolean, onClick: (() 
             }
         },
         headlineContent = { Text(row.name ?: "Unknown", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text("${row.plays} plays · ${hours(row.listenedMs)}") },
+        supportingContent = { Text("${plural(row.plays, "play")} · ${hours(row.listenedMs)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
     )
 }
 

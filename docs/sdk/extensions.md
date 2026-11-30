@@ -41,7 +41,7 @@ interface PlayListener {
 
 - `onStarted` is called when a song starts. Use it for "now playing".
 - `onCounted` is called once the song has played long enough to count: half its length or four minutes, whichever is shorter, and at least 30 seconds. It has 15 seconds to answer.
-- Return `false`, or throw, if the delivery failed. Rockbox keeps the play and retries it later, even after a restart.
+- Return `false`, or throw, if it failed for now (network or server error). Rockbox keeps the play and retries it later, even after a restart, up to 10 times. Return `true` when it can never succeed (song or connection gone, signed out), so it's dropped.
 
 ## Mixes and radio
 
@@ -132,7 +132,7 @@ data class Schedule(val everyMinutes: Long, val needsUnmetered: Boolean = false)
 data class TaskResult(val ok: Boolean, val message: String? = null)
 ```
 
-Each task gets a row on **Settings → Sync**. The row shows `label`, your plugin's name, `summary`, when the task last ran and the last result's `message`. It has its own **Sync now** button, and **Sync everything** runs all tasks.
+Each task gets a row on **Settings → Sync**. The row shows `label`, your plugin's name, `summary`, when the task last ran and the last result's `message`. It has its own **Sync now** button, and **Sync all** runs all tasks.
 
 - Call `ctx.progress("…")` to update the row while the task runs.
 - With a `schedule`, Rockbox also runs the task in the background: at least every 15 minutes, and only on Wi-Fi if `needsUnmetered`.
@@ -156,3 +156,20 @@ Plugins never link to each other's classes, because each has its own class loade
 - `call` returns `null` if no plugin provides the service or the call failed.
 
 The services that ship with Rockbox are listed in [contracts](../contracts/navidrome.md).
+
+## Notices on Home
+
+```kotlin
+registry.notices(signedIn.map { ok ->
+    if (ok) emptyList()
+    else listOf(Notice("expired", "Quarry sign-in expired.", NoticeAction.SignIn(connectionId, "Sign in again"), urgent = true))
+})
+```
+
+A notice is a short card at the top of Home for something the person needs to do. Use it only for things that stop your plugin from working, and drop the notice as soon as the problem is gone.
+
+- `text`: one short sentence. Cards show at most three lines.
+- `action`: `NoticeAction.SignIn(connectionId)` opens that connection's sign-in screen. `NoticeAction.Open(screen, label)` opens one of your screens.
+- `urgent = true` gives the card the error color.
+- Rockbox adds its own notices too: a plugin that's on but not signed in, a sign-in the server rejected (see `SignInRequiredException` in [sources](sources.md)), a server whose plugin is off, and plugins that crashed or need an update.
+- Added in SDK 1.1.

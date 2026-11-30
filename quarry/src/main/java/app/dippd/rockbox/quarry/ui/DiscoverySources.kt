@@ -21,7 +21,7 @@ fun DiscoverySourceChips(core: QuarryCore, kinds: Set<String>, modifier: Modifie
     val chipsOff by core.phone.chipsOff.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { core.loadDiscoverySources() }
     val list = sources.orEmpty().filter { s -> s.id !in off && s.discovers.any { it in kinds } }
-    if (list.size < 2) return
+    if (list.size < 2 && list.none { it.id in chipsOff }) return
     val onCount = list.count { it.id !in chipsOff }
     LazyRow(
         modifier = modifier,
@@ -30,7 +30,7 @@ fun DiscoverySourceChips(core: QuarryCore, kinds: Set<String>, modifier: Modifie
     ) {
         items(list, key = { it.id }) { s ->
             val on = s.id !in chipsOff
-            FilterChip(selected = on, onClick = { if (!on || onCount > 1) core.phone.setChip(s.id, !on) }, label = { Text(s.name) })
+            FilterChip(selected = on, onClick = { if (!on || onCount > 1) core.phone.setChip(s.id, !on) }, label = { Text(s.name, maxLines = 1) })
         }
     }
 }

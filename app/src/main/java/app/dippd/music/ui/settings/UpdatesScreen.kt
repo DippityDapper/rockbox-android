@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -83,11 +84,11 @@ fun UpdatesScreen(onBack: () -> Unit) {
             }
             val plugins = state.items.filter { it.kind == UpdateKind.PLUGIN }
             SettingsHeader("Plugins")
-            if (plugins.isEmpty()) Note("No plugin apps are installed. Built-in plugins update together with ${BuildConfig.APP_NAME}.")
+            if (plugins.isEmpty()) Note("No plugins installed. Built-in plugins update with ${BuildConfig.APP_NAME}.")
             plugins.forEach { UpdateBlock(it, state) }
 
             if (state.items.none { it.checkable }) {
-                Note("Nothing here is updated from GitHub, so ${BuildConfig.APP_NAME} doesn't check for updates on this phone.")
+                Note("This build doesn't check for updates.")
                 return@Column
             }
             Row(
@@ -102,12 +103,8 @@ fun UpdatesScreen(onBack: () -> Unit) {
             }
             val now = rememberNow()
             Note(if (state.lastChecked > 0) "Last checked ${ago(state.lastChecked, now)}." else "Not checked yet.")
-            state.error?.let { Note("The last check didn't finish: $it", error = true) }
-            Note(
-                "${BuildConfig.APP_NAME} checks GitHub for new versions once a day, and right away when your Quarry server says there's one. " +
-                    "Updates set to install automatically go in as soon as they're found. When ${BuildConfig.APP_NAME} updates itself it restarts, " +
-                    "and music that was playing carries on afterwards. Android may ask you to confirm (always on Android 11 and older) or offer to scan the app first.",
-            )
+            state.error?.let { Note("Last check failed: $it", error = true) }
+            Note("Checks for updates once a day. ${BuildConfig.APP_NAME} restarts after updating and keeps playing.")
         }
     }
 }
@@ -123,6 +120,8 @@ fun UpdateBlock(item: UpdateItem, state: UpdatesState, showAutoSwitch: Boolean =
             Text(
                 statusText(item, state),
                 color = if (item.phase is UpdatePhase.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         trailingContent = {
@@ -142,7 +141,7 @@ fun UpdateBlock(item: UpdateItem, state: UpdatesState, showAutoSwitch: Boolean =
             "Update automatically",
             item.auto,
             { container.updates.setAuto(item.packageName, it) },
-            if (item.auto) "New versions install on their own" else "You'll see “Update available” and choose when",
+            if (item.auto) "Installs new versions on its own" else "You choose when to update",
         )
     }
     if (notes && latest != null) {
@@ -194,10 +193,7 @@ fun rememberUpdateStarter(): (List<UpdateItem>) -> Unit {
             onDismissRequest = { permission = false },
             title = { Text("Allow updates") },
             text = {
-                Text(
-                    "Android needs your OK before ${BuildConfig.APP_NAME} can install updates. " +
-                        "Turn on “Allow from this source” for ${BuildConfig.APP_NAME}, then come back and tap Update again.",
-                )
+                Text("Turn on “Allow from this source” for ${BuildConfig.APP_NAME}, then tap Update again.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -242,7 +238,7 @@ private fun InstallPermissionCard() {
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Allow ${BuildConfig.APP_NAME} to install updates", style = MaterialTheme.typography.titleSmall)
-            Text("Android asks once. Until then, updates are found but can't be installed.")
+            Text("Needed to install updates.")
             FilledTonalButton(onClick = {
                 context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()))
             }) { Text("Allow") }
@@ -263,10 +259,11 @@ private fun Note(text: String, error: Boolean = false) {
 fun updatesSummary(state: UpdatesState, now: Long): String {
     val available = state.available
     return when {
-        available.isNotEmpty() -> "Update available: " + available.joinToString { "${it.name} ${it.latest?.version.orEmpty()}" }
-        state.items.isNotEmpty() && state.items.none { it.checkable } -> "Development build: updated from Android Studio"
+        available.size > 1 -> "${available.size} updates available"
+        available.isNotEmpty() -> available.first().let { listOf(it.name, it.latest?.version.orEmpty(), "available").filter { w -> w.isNotBlank() }.joinToString(" ") }
+        state.items.isNotEmpty() && state.items.none { it.checkable } -> "Development build"
         state.lastChecked > 0 -> "Up to date · checked ${ago(state.lastChecked, now)}"
-        else -> "Check for new versions of ${BuildConfig.APP_NAME} and its plugins"
+        else -> "Not checked yet"
     }
 }
 
@@ -292,17 +289,13 @@ private fun statusText(item: UpdateItem, state: UpdatesState): String {
     val installed = if (item.kind == UpdateKind.PLUGIN) "Version ${item.installedVersion.ifBlank { "unknown" }}" else null
     val status = when (val phase = item.phase) {
         is UpdatePhase.Downloading -> "Downloading $latest" + (phase.percent?.let { " · $it%" } ?: "…")
-        UpdatePhase.Installing -> when {
-            item.kind != UpdateKind.APP -> "Installing $latest…"
-            android.os.Build.VERSION.SDK_INT <= 30 -> "Installing $latest… ${BuildConfig.APP_NAME} closes, then tap the notification to open it"
-            else -> "Installing $latest… ${BuildConfig.APP_NAME} restarts when it's done"
-        }
+        UpdatePhase.Installing -> "Installing $latest…"
         UpdatePhase.Confirming -> "Confirm the update in Android's window"
-        UpdatePhase.WaitingForYou -> "Android is still waiting for you to confirm the update"
+        UpdatePhase.WaitingForYou -> "Waiting for you to confirm"
         is UpdatePhase.Failed -> phase.message
         UpdatePhase.Idle -> when {
             item.blocked != null -> item.blocked
-            latest != null -> "Version $latest is available"
+            latest != null -> "$latest available"
             state.lastChecked > 0 -> "Up to date"
             else -> "Not checked yet"
         }
@@ -315,15 +308,15 @@ private fun phaseSuffix(item: UpdateItem): String = when (val phase = item.phase
     UpdatePhase.Installing -> " · installing"
     UpdatePhase.Confirming -> " · confirm in Android's window"
     UpdatePhase.WaitingForYou -> " · waiting for you"
-    is UpdatePhase.Failed -> " · ${phase.message}"
+    is UpdatePhase.Failed -> " · failed"
     UpdatePhase.Idle -> ""
 }
 
 private fun restartNote(): String =
     if (android.os.Build.VERSION.SDK_INT <= 30) {
-        "${BuildConfig.APP_NAME} closes while it updates. This version of Android doesn't let it open itself again, so when it's done a notification pops up: tap it to open the new version."
+        "${BuildConfig.APP_NAME} closes to update. Tap the notification to open it again."
     } else {
-        "${BuildConfig.APP_NAME} closes for a moment while it updates and opens again when it's done. If it doesn't, tap the notification that pops up."
+        "${BuildConfig.APP_NAME} closes for a moment and reopens when it's done."
     }
 
 internal fun plainNotes(markdown: String): String = markdown

@@ -111,7 +111,7 @@ fun TrackMenuSheet(track: Track, onDismiss: () -> Unit) {
                         IconButton(onClick = {
                             scope.launch {
                                 runCatching { container.library.rate(track.id, if (rating == n) 0 else n) }
-                                    .onFailure { showMessage(UiMessage(it.message ?: "Couldn't rate")) }
+                                    .onFailure { showMessage(UiMessage(it.shortMessage("Couldn't rate it"))) }
                             }
                         }) { Icon(if (n <= rating) Icons.Default.Star else Icons.Default.StarBorder, "$n stars", tint = MaterialTheme.colorScheme.primary) }
                     }
@@ -120,11 +120,11 @@ fun TrackMenuSheet(track: Track, onDismiss: () -> Unit) {
             HorizontalDivider()
             MenuRow(Icons.Default.PlaylistPlay, "Play next") {
                 container.playNext(listOf(track))
-                done("Plays next")
+                done("Playing next")
             }
             MenuRow(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") {
                 container.addToQueue(listOf(track))
-                done("Added to the queue")
+                done("Added to queue")
             }
             if (canReachSource && container.plugins.hasRadio(track.id)) {
                 MenuRow(Icons.Default.Radio, "Start radio") {
@@ -140,7 +140,7 @@ fun TrackMenuSheet(track: Track, onDismiss: () -> Unit) {
                     scope.launch {
                         runCatching { container.library.setLiked(track, !liked) }
                             .onSuccess { done(if (liked) "Removed from liked songs" else "Added to liked songs") }
-                            .onFailure { done(it.message ?: "Couldn't change the like") }
+                            .onFailure { done(it.shortMessage("Couldn't update liked songs")) }
                     }
                 }
                 MenuRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") { pickPlaylist = true }
@@ -232,15 +232,15 @@ fun PlaylistPicker(tracks: List<Track>, onDone: (String) -> Unit, onDismiss: () 
                                 scope.launch {
                                     runCatching { container.library.addToPlaylist(p.id, tracks) }
                                         .onSuccess { onDone(if (tracks.size == 1 && found > 0) "Added another copy to ${p.title}" else "Added to ${p.title}") }
-                                        .onFailure { onDone(it.message ?: "Couldn't add it") }
+                                        .onFailure { onDone(it.shortMessage("Couldn't add it")) }
                                 }
                             },
-                            headlineContent = { Text(p.title) },
+                            headlineContent = { Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = if (p.subtitle != null || already != null) {
                                 {
                                     Column {
-                                        p.subtitle?.let { Text(it) }
-                                        already?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                                        p.subtitle?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                        already?.let { Text(it, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     }
                                 }
                             } else {
@@ -264,7 +264,7 @@ fun PlaylistPicker(tracks: List<Track>, onDone: (String) -> Unit, onDismiss: () 
             scope.launch {
                 runCatching { container.library.createPlaylist(name, tracks) }
                     .onSuccess { onDone("Created $name") }
-                    .onFailure { onDone(it.message ?: "Couldn't create it") }
+                    .onFailure { onDone(it.shortMessage("Couldn't create it")) }
             }
         }
     }
@@ -292,5 +292,9 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (S
 
 @Composable
 fun MenuRow(icon: ImageVector, text: String, onClick: () -> Unit) {
-    ListItem(leadingContent = { Icon(icon, null) }, headlineContent = { Text(text) }, modifier = Modifier.clickable(onClick = onClick))
+    ListItem(
+        leadingContent = { Icon(icon, null) },
+        headlineContent = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }

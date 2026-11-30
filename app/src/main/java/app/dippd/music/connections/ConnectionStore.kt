@@ -10,10 +10,15 @@ import app.dippd.rockbox.sdk.ConnectionDraft
 import app.dippd.rockbox.sdk.Connections
 import app.dippd.rockbox.sdk.PluginSettings
 import app.dippd.rockbox.sdk.SecretStore
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.sync.Mutex
@@ -21,8 +26,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
-import java.io.File
-import java.util.UUID
 
 @Serializable
 data class SavedConnections(
@@ -40,6 +43,13 @@ class ConnectionStore(private val context: Context) {
 
     private val _active = MutableStateFlow(activeOf(state.value))
     val active: StateFlow<Connection?> = _active.asStateFlow()
+
+    private val _signedIn = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val signedIn: SharedFlow<String> = _signedIn.asSharedFlow()
+
+    fun markSignedIn(id: String) {
+        _signedIn.tryEmit(id)
+    }
 
     fun get(id: String): Connection? = state.value.connections.firstOrNull { it.id == id }
 
@@ -131,6 +141,7 @@ class PluginConnections(
         )
         if (draft.secrets.isNotEmpty()) setSecrets(connection.id, draft.secrets)
         store.upsert(connection, activate = draft.linkedTo == null)
+        store.markSignedIn(connection.id)
         return connection
     }
 
@@ -148,5 +159,6 @@ class PluginConnections(
 
     override suspend fun setSecrets(connectionId: String, secrets: Map<String, String>) {
         this.secrets.put("connection.$connectionId", if (secrets.isEmpty()) null else AppJson.encodeToString(mapSerializer, secrets))
+        if (secrets.isNotEmpty()) store.markSignedIn(connectionId)
     }
 }

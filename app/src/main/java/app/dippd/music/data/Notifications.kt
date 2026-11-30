@@ -27,7 +27,7 @@ object Notifications {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(DOWNLOADS) == null) {
             manager.createNotificationChannel(NotificationChannel(DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "When downloads to this phone or to your library finish"
+                description = "Finished downloads"
             })
         }
     }
@@ -50,7 +50,7 @@ object Notifications {
     @android.annotation.SuppressLint("MissingPermission")
     fun showForPlugin(context: Context, pluginId: String, pluginName: String, key: String, title: String, text: String, progress: Int?) {
         if (!canNotify(context)) return
-        val channelId = "plugin.$pluginId"
+        val channelId = PLUGIN_CHANNEL + pluginId
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(channelId) == null) {
             manager.createNotificationChannel(NotificationChannel(channelId, pluginName, NotificationManager.IMPORTANCE_LOW))
@@ -70,13 +70,28 @@ object Notifications {
 
     fun pluginNotificationId(pluginId: String, key: String): Int = "$pluginId/$key".hashCode()
 
+    fun cancelOngoingForPlugin(context: Context, pluginId: String) = cancelOngoing(context) { it == pluginId }
+
+    fun cancelOngoingExcept(context: Context, loadedPluginIds: Set<String>) = cancelOngoing(context) { it !in loadedPluginIds }
+
+    private fun cancelOngoing(context: Context, matches: (String) -> Boolean) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.activeNotifications.forEach { active ->
+            val n = active.notification
+            val pluginId = n.channelId?.takeIf { it.startsWith(PLUGIN_CHANNEL) }?.removePrefix(PLUGIN_CHANNEL) ?: return@forEach
+            if (n.flags and android.app.Notification.FLAG_ONGOING_EVENT != 0 && matches(pluginId)) manager.cancel(active.tag, active.id)
+        }
+    }
+
+    private const val PLUGIN_CHANNEL = "plugin."
+
     @android.annotation.SuppressLint("MissingPermission")
     fun showUpdate(context: Context, id: Int, title: String, text: String, action: PendingIntent?) {
         if (!canNotify(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(UPDATES) == null) {
             manager.createNotificationChannel(NotificationChannel(UPDATES, "Updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "When an update needs you to finish it, or has been installed"
+                description = "Updates that need you or have installed"
             })
         }
         val open = action ?: PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -98,7 +113,7 @@ object Notifications {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(UPDATED) == null) {
             manager.createNotificationChannel(NotificationChannel(UPDATED, "App updated", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Pops up when Rockbox has just updated itself, so you can open it again"
+                description = "Tap to reopen Rockbox after it updates"
             })
         }
         val notification = NotificationCompat.Builder(context, UPDATED)

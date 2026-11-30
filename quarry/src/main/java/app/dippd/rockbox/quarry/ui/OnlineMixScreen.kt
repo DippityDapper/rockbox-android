@@ -35,37 +35,36 @@ import app.dippd.rockbox.quarry.api.DiscoverMixIn
 import app.dippd.rockbox.quarry.api.DiscoverSeed
 import app.dippd.rockbox.quarry.api.SearchResultOut
 import app.dippd.rockbox.sdk.ui.EmptyBox
-import app.dippd.rockbox.sdk.ui.Loaded
 import app.dippd.rockbox.sdk.ui.SectionTitle
 import app.dippd.rockbox.quarry.quarry
-import app.dippd.rockbox.sdk.ui.rememberLoader
 import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.rockbox.quarry.ui.ResultRow
 
 @Composable
-fun OnlineMixScreen(title: String, artist: String?, songTitle: String?, onBack: () -> Unit, onDownload: (SearchResultOut) -> Unit) {
+fun OnlineMixScreen(title: String, artist: String?, songTitle: String?, onBack: () -> Unit, onDownload: ((SearchResultOut) -> Unit)?) {
     val container = quarry()
     val sourcesOff by container.phone.sourcesOff.collectAsStateWithLifecycle()
     val chipsOff by container.phone.chipsOff.collectAsStateWithLifecycle()
+    val sources by container.discoverySources.collectAsStateWithLifecycle()
     val off = sourcesOff + chipsOff
-    val loader = rememberLoader("online-$artist-$songTitle-${off.sorted()}") {
+    val similarOff = sources.orEmpty().any { "similar" in it.discovers && it.id in off }
+    val loader = rememberApiLoader("online-$artist-$songTitle-${off.sorted()}") {
         if (songTitle == null) container.recommendedSongs() else container.similarTo(artist, songTitle)
     }
     Scaffold(topBar = { TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             DiscoverySourceChips(container, setOf("similar"), Modifier.padding(vertical = 4.dp))
-            Loaded(loader) { results ->
+            ApiLoaded(loader) { results ->
                 if (results.isEmpty()) {
-                    EmptyBox(if (off.isNotEmpty()) "Nothing new from the sources that are on. Try turning another one on." else "Nothing new found. Play and like a few songs first, so there's something to go on.")
-                    return@Loaded
+                    EmptyBox(if (similarOff) "Nothing new. Try turning on another source." else "Nothing yet. Play and like a few songs first.")
+                    return@ApiLoaded
                 }
                 LazyColumn(Modifier.fillMaxSize()) {
                     item {
-                        Text("Not in your library yet. Tap ▶ to preview (it takes a few seconds), or download.",
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
+                        Text("Songs you don't have yet.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
                     }
                     items(results, key = { it.source + ":" + it.id }) { r ->
-                        ResultRow(r, onPreview = { container.preview(r) }, onDownload = { onDownload(r) })
+                        ResultRow(r, onPreview = { container.preview(r) }, onDownload = onDownload?.let { d -> { d(r) } })
                     }
                 }
             }

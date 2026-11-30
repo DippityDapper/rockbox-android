@@ -23,7 +23,7 @@ The root `build.gradle.kts` enforces the plugin rules at build time:
 - Every plugin module (`plugins/*`, `examples/*`, `quarry`) may depend only on `:sdk` and `:sdk-okhttp` among the project's modules.
 - Built-in plugins may add only Retrofit as an outside library, because Rockbox carries it for them.
 - No plugin source file may import `app.dippd.music.*`. At runtime the plugin class loader refuses those classes too.
-- No plugin source may use function references (`x::y`). Loaded from a plugin APK, they loop forever on Android 11 (seen on a Galaxy S21), so plugins use lambdas.
+- No plugin source may use function or constructor references (`x::y`, `::Name`); the build check rejects every `::` except `::class`. Loaded from a plugin APK, they loop forever on Android 11 (seen on a Galaxy S21), so plugins use lambdas.
 
 ## Inside the app
 
@@ -67,7 +67,7 @@ Before it asks a source, it waits for the plugins to finish loading. That matter
 
 Artwork is served by one content provider, `${applicationId}.art`. It returns the saved cover if there is one, then a cached copy, then the source's `artwork()` answer. Lists, the player, the notification and Android Auto all use it.
 
-Each play goes to every `PlayListener`, for example the Navidrome scrobbler. A delivery that fails is kept in the `play_deliveries` table and retried later. Previews are never recorded or sent.
+Each play goes to every `PlayListener`, for example the Navidrome scrobbler. A delivery that fails is kept in the `play_deliveries` table and retried later, up to 10 times. One stuck delivery doesn't hold up the others: after three failures in a row, that listener waits for the next try. Previews are never recorded or sent.
 
 Shuffle reorders the queue itself, so the queue always shows the real play order. ExoPlayer's own shuffle order is never used: `ShufflingPlayer` wraps the player for the media session and gives ExoPlayer an unshuffled order.
 
@@ -89,7 +89,7 @@ Shuffle reorders the queue itself, so the queue always shows the real play order
 
 `ListeningHistory` combines the listening stats of every connected server whose source reports `Capability.STATS` with the plays, likes and music on the phone. The person picks the sources under **Settings → Listening history**; new servers count by default.
 
-- While scrobbling is on, a song's plays are the larger of the server's and the phone's counts, since the phone's plays were also sent to the server. When it's off, the counts are added.
+- While **Send plays to your server** is on, a song's plays are the larger of the server's and the phone's counts, since the phone's plays were also sent to the server. When it's off, the counts are added.
 - Plugins read the result through `History.listening()`. Made for you and Quarry's discovery both use it.
 - The result is cached for two minutes.
 
@@ -105,7 +105,7 @@ Offline, only saved lyrics and lyrics in the song file are used. A saved "no lyr
 
 ### Sync
 
-The Sync screen lists Rockbox's own keep-downloaded rules, a "Song details" step and every plugin's `SyncTask`. Song details asks each source for the songs Rockbox has saved copies of (downloads, history, phone playlists and likes) and updates the stored names, artists, albums and covers when they changed on the server. It also runs after the background keep-downloaded check. Each one has its own **Sync now** button, and there is also a **Sync everything** button.
+The Sync screen lists Rockbox's own keep-downloaded rules, a "Song details" step and every plugin's `SyncTask`. Song details asks each source for the songs Rockbox has saved copies of (downloads, history, phone playlists and likes) and updates the stored names, artists, albums and covers when they changed on the server. It also runs after the background keep-downloaded check. Each one has its own **Sync now** button, and there is also a **Sync all** button.
 
 A task with a `Schedule` runs as periodic WorkManager work named `p:<plugin>:<task>`, through one generic worker. Plugins never touch WorkManager themselves.
 
@@ -138,7 +138,7 @@ Plugins run inside Rockbox's process. They have Rockbox's Android permissions an
 - **Where updates come from.** Rockbox's own source is `BuildConfig.UPDATE_REPO` (the `updateRepo` Gradle property) with the asset pattern `^rockbox-[0-9]`. A plugin app names its own in the manifest metadata `rockbox.update.github` and `rockbox.update.asset`. Debug builds, and plugins signed with the same debug key, are never updated from GitHub.
 - **Checking.** `UpdateManager.check()` asks `GET /repos/{repo}/releases/latest` once per repository and compares the tag with each installed `versionName` (`Versions`). A newer version is remembered until it's installed. `UpdateWorker` runs once a day; **Check now** runs it by hand.
 - **Installing.** The APK is downloaded to `cache/updates/`, checked (same package, higher `versionCode`, same signing key) and handed to `PackageInstaller` with `USER_ACTION_NOT_REQUIRED`. `InstallResultReceiver` gets the outcome.
-- **Automatic updates.** Each app has its own switch, on by default. Whenever a check finds something to install automatically (the daily run, **Check now**, a server's announcement, or on start), `installDue()` starts `UpdateWorker` right away, which installs plugins first and Rockbox last, whether or not Rockbox is on screen. Before Rockbox updates itself it pauses playback and remembers that; `SelfUpdatedReceiver` resumes it in the new version (if "Restore the queue on start" is on).
+- **Automatic updates.** Each app has its own switch, on by default. Whenever a check finds something to install automatically (the daily run, **Check now**, a server's announcement, or on start), `installDue()` starts `UpdateWorker` right away, which installs Rockbox first and its plugins after, whether or not Rockbox is on screen. When Rockbox updates itself the process ends, so the plugins install on the next start, which runs `installDue()` again. A downloaded plugin whose `rockbox.sdk.*` meta-data asks for a newer SDK than the running Rockbox isn't installed; it shows "Update Rockbox first" and is retried after Rockbox updates. Before Rockbox updates itself it pauses playback and remembers that; `SelfUpdatedReceiver` resumes it in the new version (if "Restore queue on start" is on).
 - **When Android wants a tap.** Android installs silently only when Rockbox updates itself or an app it installed, on Android 12 and newer. Otherwise Android asks. In the foreground Rockbox opens the prompt right away, inside its own screen, and shows "Confirm the update in Android's window". When you come back from the prompt it shows "Installing…" until Android reports the result; a cancelled prompt comes back as "cancelled" with the Update button. If Rockbox is reopened while the prompt was still waiting (from the launcher or a notification), it shows the prompt again. **Continue** appears only if Android is still waiting 45 seconds after you came back. In a background run it drops that attempt and posts one "Update ready to install" notification that opens **Settings → Updates**; the app then shows on Home as needing you.
 - **After a self-update.** `SelfUpdatedReceiver` (`MY_PACKAGE_REPLACED`) runs in the new version. If you started the update in the app, it opens Rockbox again with a "Rockbox was updated" message; on Android 11 and older Android blocks that, so it posts a pop-up notification instead ("App updated" channel) that opens the new version. After an automatic update in the background it only posts the notification.
 - **When a server says there's a release.** Plugins can call the host service `rockbox.updates.check/1` ([contract](contracts/rockbox.md)) to run the check right away. Quarry calls it once per new version, when its server sends a `client_update` event or reports a newer release at `GET /v1/client-update` on sign-in. Rockbox still checks GitHub itself, so a server can only make it look sooner.

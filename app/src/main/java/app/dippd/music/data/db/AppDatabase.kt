@@ -270,6 +270,9 @@ interface DownloadDao {
     @Query("UPDATE downloads SET state = 'queued', error = NULL WHERE state IN ('failed', 'running')")
     suspend fun retryAll()
 
+    @Query("UPDATE downloads SET state = 'queued', error = NULL WHERE state = 'failed' AND trackId IN (:trackIds)")
+    suspend fun requeueFailed(trackIds: List<String>)
+
     @Query("DELETE FROM downloads WHERE trackId IN (:trackIds)")
     suspend fun delete(trackIds: List<String>)
 
@@ -413,6 +416,9 @@ interface PlayDeliveryDao {
 
     @Query("SELECT * FROM play_deliveries ORDER BY createdAt LIMIT :limit")
     suspend fun pending(limit: Int = 100): List<PlayDeliveryEntity>
+
+    @Query("SELECT * FROM play_deliveries WHERE listenerId IN (:listenerIds) ORDER BY createdAt LIMIT :limit")
+    suspend fun pendingFor(listenerIds: List<String>, limit: Int = 200): List<PlayDeliveryEntity>
 
     @Query("DELETE FROM play_deliveries WHERE playId = :playId AND listenerId = :listenerId")
     suspend fun delete(playId: Long, listenerId: String)

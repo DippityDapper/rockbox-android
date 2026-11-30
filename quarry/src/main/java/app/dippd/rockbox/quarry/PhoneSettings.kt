@@ -13,9 +13,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class PhoneFeature(val key: String, val title: String, val summary: String) {
     UPLOADS("phone.uploads", "Uploads", "Upload songs from this phone to your server"),
-    FIXES("phone.fixes", "Fixes", "Suggest fixes in song menus, the fixes inbox and fixes found after downloads"),
+    FIXES("phone.fixes", "Fixes", "Suggest tag fixes"),
     LYRICS("phone.lyrics", "Lyrics from LRCLIB", "Look up lyrics for songs that have none"),
-    DISCOVERY("phone.discovery", "Discovery", "From the web on Home, recommended songs and similar songs online"),
+    DISCOVERY("phone.discovery", "Discovery", "Recommendations and new music on Home"),
     TOGETHER("phone.together", "Listen together", "Rooms where friends hear what you play"),
     ;
 

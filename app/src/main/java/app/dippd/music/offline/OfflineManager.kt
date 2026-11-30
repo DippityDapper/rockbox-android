@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.dippd.music.MusicApp
@@ -14,20 +15,36 @@ import app.dippd.music.data.db.AppDatabase
 import app.dippd.music.data.db.DownloadEntity
 import app.dippd.music.data.db.DownloadState
 import app.dippd.music.data.prefs.UserPrefs
+import app.dippd.music.ui.common.shortMessage
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.OfflineAccess
 import app.dippd.rockbox.sdk.Quality
 import app.dippd.rockbox.sdk.StreamRequest
 import app.dippd.rockbox.sdk.Track
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+class DownloadRefusedException(message: String) : Exception(message)
+
+data class DownloadSummary(
+    val tracks: List<Track> = emptyList(),
+    val done: Int = 0,
+    val pending: Int = 0,
+    val failed: Int = 0,
+    val firstError: String? = null,
+)
 
 class OfflineManager(
     private val context: Context,
@@ -55,12 +72,44 @@ class OfflineManager(
     val pendingCount = db.downloads().pendingCount()
     val totalBytes = db.downloads().totalBytes()
 
+    private val decoded = ConcurrentHashMap<String, Pair<String, Track?>>()
+
+    fun trackOf(download: DownloadEntity): Track? {
+        decoded[download.trackId]?.let { (json, track) -> if (json === download.trackJson || json == download.trackJson) return track }
+        val track = download.track()
+        decoded[download.trackId] = download.trackJson to track
+        return track
+    }
+
+    suspend fun doneTracks(): List<Track> = withContext(Dispatchers.Default) { db.downloads().doneNow().mapNotNull { trackOf(it) } }
+
+    val summary: Flow<DownloadSummary> = all.map { rows ->
+        val failed = rows.filter { it.state == DownloadState.FAILED }
+        DownloadSummary(
+            tracks = rows.filter { it.state == DownloadState.DONE }.mapNotNull { trackOf(it) },
+            done = rows.count { it.state == DownloadState.DONE },
+            pending = rows.count { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING },
+            failed = failed.size,
+            firstError = failed.firstNotNullOfOrNull { it.error?.takeIf { e -> e.isNotBlank() } },
+        )
+    }.flowOn(Dispatchers.Default)
+
+    val working: Flow<Boolean> by lazy {
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(WORK_NAME).map { infos -> infos.any { it.state == WorkInfo.State.RUNNING } }
+    }
+
     fun pathFor(id: ItemId): String? = paths.value[id.toString()]
 
     suspend fun add(tracks: List<Track>, reason: String = "manual") {
         val bitrate = prefs.current.downloadBitrate
-        db.downloads().insertIfAbsent(tracks.filter { it.id.source != "local" }.map { DownloadEntity.of(it, bitrate, reason) })
+        val wanted = tracks.filter { it.id.source != "local" }
+        db.downloads().insertIfAbsent(wanted.map { DownloadEntity.of(it, bitrate, reason) })
+        requeueFailed(wanted.map { it.id.toString() })
         start()
+    }
+
+    suspend fun requeueFailed(trackIds: List<String>) {
+        trackIds.chunked(SQL_CHUNK).forEach { db.downloads().requeueFailed(it) }
     }
 
     override suspend fun download(tracks: List<Track>) = add(tracks)
@@ -80,6 +129,7 @@ class OfflineManager(
             }
         }
         db.downloads().delete(trackIds)
+        trackIds.forEach { decoded.remove(it) }
     }
 
     suspend fun retryFailed() {
@@ -87,17 +137,18 @@ class OfflineManager(
         start()
     }
 
-    fun start() {
+    fun start(replace: Boolean = false) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(if (prefs.current.downloadOnWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .setRequiresStorageNotLow(true)
             .build()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>().setConstraints(constraints).build()
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
     }
 
     companion object {
         const val WORK_NAME = "rockbox-downloads"
+        private const val SQL_CHUNK = 500
 
         fun folder(context: Context, connectionId: String): File =
             File(context.getExternalFilesDir(null) ?: context.filesDir, "offline/${safe(connectionId)}").apply { mkdirs() }
@@ -113,6 +164,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val dao = container.db.downloads()
         val client = container.downloadClient
         var finished = 0
+        var failed = 0
+        var retry = false
+        var networkFailures = 0
         for (d in dao.doneNow()) {
             if (d.path == null || !File(d.path).exists()) dao.setState(d.trackId, DownloadState.QUEUED)
         }
@@ -121,10 +175,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val track = next.track()
             if (track == null) {
                 dao.setState(next.trackId, DownloadState.FAILED, "Unknown song")
+                failed++
                 continue
             }
             if (container.library.sourceFor(track.id.source) == null) {
-                dao.setState(next.trackId, DownloadState.FAILED, "The plugin for this song isn't installed or is off")
+                dao.setState(next.trackId, DownloadState.FAILED, "Its plugin is missing or off")
+                failed++
                 continue
             }
             dao.setState(next.trackId, DownloadState.RUNNING)
@@ -139,42 +195,61 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 dao.markDone(next.trackId, file.absolutePath, cover?.absolutePath, bytes)
                 finished++
+                networkFailures = 0
                 runCatching { container.lyrics.saveFor(track) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: IOException) {
+                if (runAttemptCount < MAX_ATTEMPTS) {
+                    dao.setState(next.trackId, DownloadState.QUEUED)
+                    retry = true
+                    break
+                }
+                dao.setState(next.trackId, DownloadState.FAILED, "Couldn't reach the server")
+                failed++
+                networkFailures++
+                if (networkFailures >= MAX_NETWORK_FAILURES) break
             } catch (e: Exception) {
-                dao.setState(next.trackId, DownloadState.FAILED, e.message ?: "Download failed")
+                dao.setState(next.trackId, DownloadState.FAILED, e.shortMessage("Download failed"))
+                failed++
             }
         }
         dao.doneNow().filter { d -> ItemId.parse(d.trackId)?.let { !SavedLyrics.file(applicationContext, it).exists() } == true }
             .take(40)
             .forEach { d -> if (!isStopped) d.track()?.let { runCatching { container.lyrics.saveFor(it) } } }
-        if (finished > 0 && dao.nextQueued() == null) {
+        if (!retry && (finished > 0 || failed > 0) && dao.nextQueued() == null) {
+            val parts = listOfNotNull(
+                finished.takeIf { it > 0 }?.let { if (it == 1) "1 song downloaded" else "$it songs downloaded" },
+                failed.takeIf { it > 0 }?.let { "$it failed" },
+            )
             Notifications.show(
                 applicationContext,
                 Notifications.ID_PHONE_DOWNLOADS,
-                "Downloads finished",
-                if (finished == 1) "1 song is on this phone now" else "$finished songs are on this phone now",
+                if (finished == 0) "Downloads failed" else "Downloads finished",
+                parts.joinToString(", ") + if (failed > 0) ". Retry in Library › Downloaded." else "",
             )
         }
-        return Result.success()
+        return if (retry) Result.retry() else Result.success()
     }
 
     private fun fetchAudio(client: OkHttpClient, request: StreamRequest, track: Track): Pair<File, Long> {
-        val http = request as? StreamRequest.Http ?: throw IOException("This song can't be downloaded")
+        val http = request as? StreamRequest.Http ?: throw DownloadRefusedException("This song can't be downloaded")
         val builder = Request.Builder().url(http.url)
         http.headers.forEach { (k, v) -> builder.header(k, v) }
         client.newCall(builder.build()).execute().use { res ->
-            if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
+            if (!res.isSuccessful) {
+                if (res.code >= 500) throw IOException("Server error (${res.code})")
+                throw DownloadRefusedException(if (res.code == 404) "Not on the server anymore" else "The server refused it (${res.code})")
+            }
             val type = res.header("Content-Type").orEmpty()
-            if (type.contains("json") || type.contains("xml")) throw IOException("The server refused: ${res.body?.string()?.take(200)}")
+            if (!app.dippd.music.player.PlaybackErrors.isPlayableContentType(type)) throw DownloadRefusedException("The server sent an error instead of the song")
             val ext = extensionFor(type) ?: track.format?.suffix ?: "audio"
             val dir = OfflineManager.folder(applicationContext, track.id.connection)
             val name = OfflineManager.safe(track.id.key)
             val target = File(dir, "$name.$ext")
             val tmp = File(dir, "$name.part")
             res.body!!.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            if (!tmp.renameTo(target)) throw IOException("Couldn't save the file")
+            if (!tmp.renameTo(target)) throw DownloadRefusedException("Couldn't save the file")
             return target to target.length()
         }
     }
@@ -195,6 +270,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             is StreamRequest.Local -> return null
         }
         return target
+    }
+
+    companion object {
+        private const val MAX_ATTEMPTS = 5
+        private const val MAX_NETWORK_FAILURES = 2
     }
 
     private fun extensionFor(contentType: String): String? = when {

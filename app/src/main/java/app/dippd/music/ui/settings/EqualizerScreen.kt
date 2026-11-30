@@ -43,7 +43,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             if (!info.available) {
                 Text(
-                    "This phone has no equalizer for apps, or nothing has played yet. Start a song and come back.",
+                    "No equalizer yet. Play a song, then come back.",
                     Modifier.padding(16.dp),
                 )
                 return@Column

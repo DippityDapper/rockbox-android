@@ -33,10 +33,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.music.plugins.Registered
 import app.dippd.music.ui.common.appContainer
+import app.dippd.music.ui.common.withoutName
 import app.dippd.music.ui.plugins.PluginContent
 import app.dippd.music.ui.plugins.rememberContributions
 import app.dippd.rockbox.sdk.Connection
@@ -59,10 +61,10 @@ fun ConnectionsScreen(onBack: () -> Unit, onSetup: (type: String, connectionId: 
     val types = remember(version) { container.plugins.connectionTypes() }
     var removing by remember { mutableStateOf<Connection?>(null) }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Connections") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Servers") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
-                "Rockbox always plays the music on this phone. Connections add your servers; plugins provide them.",
+                "Music on this phone always plays. Add a server to stream more.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
@@ -83,20 +85,20 @@ fun ConnectionsScreen(onBack: () -> Unit, onSetup: (type: String, connectionId: 
                 )
             }
             HorizontalDivider()
-            SectionTitle("Add a connection")
+            SectionTitle("Add a server")
             if (types.isEmpty()) {
                 ListItem(
                     leadingContent = { Icon(Icons.Default.ExtensionOff, null) },
-                    headlineContent = { Text("No plugin offers connections") },
-                    supportingContent = { Text("Turn on or install a plugin, like Navidrome or Quarry.") },
+                    headlineContent = { Text("No server plugins on") },
+                    supportingContent = { Text("Turn on Navidrome or Quarry in Plugins.") },
                     modifier = Modifier.clickable(onClick = onPlugins),
                 )
             }
             types.forEach { t ->
                 ListItem(
                     leadingContent = { Icon(t.value.icon, null) },
-                    headlineContent = { Text(t.value.label) },
-                    supportingContent = { Text(t.value.summary) },
+                    headlineContent = { Text(t.value.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(t.value.summary, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.clickable { onSetup(t.value.id, null) },
                 )
             }
@@ -106,20 +108,12 @@ fun ConnectionsScreen(onBack: () -> Unit, onSetup: (type: String, connectionId: 
     removing?.let { c ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("Remove ${c.name}?") },
-            text = { Text("It's removed from this phone, with its sign-in. Nothing changes on the server. Songs downloaded from it stay until you remove them.") },
+            title = { Text("Remove ${c.name}?", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = { Text("Its sign-in is removed from this phone. Downloads stay. Nothing changes on the server.") },
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
-                    scope.launch {
-                        val linked = container.connections.all.value.filter { it.linkedTo == c.id }
-                        (linked + c).forEach { conn ->
-                            container.plugins.connectionTypes().firstOrNull { it.value.id == conn.type }?.let { t ->
-                                container.plugins.guarded(t.pluginId) { t.value.onRemoved(conn) }
-                            }
-                        }
-                        container.connections.remove(c.id)
-                    }
+                    container.appScope.launch { container.removeConnection(c) }
                 }) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
@@ -142,15 +136,16 @@ private fun ConnectionRow(
     var menu by remember { mutableStateOf(false) }
     ListItem(
         leadingContent = { Icon(if (isActive) Icons.Default.CheckCircle else Icons.Default.Dns, null) },
-        headlineContent = { Text(connection.name) },
+        headlineContent = { Text(connection.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
-            Text(
-                listOfNotNull(
-                    connection.summary.ifBlank { null },
-                    if (pluginMissing) "Its plugin isn't installed or is off" else null,
-                    if (isActive) "In use" else "Tap to use",
-                ).joinToString("\n"),
-            )
+            Column {
+                withoutName(connection.summary, connection.name).ifBlank { null }?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                when {
+                    pluginMissing -> Text("Plugin missing or off", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                    isActive -> Text("In use", maxLines = 1)
+                    else -> Text("Not in use", maxLines = 1)
+                }
+            }
         },
         trailingContent = {
             Box {
@@ -166,8 +161,17 @@ private fun ConnectionRow(
     linked.forEach { l ->
         ListItem(
             leadingContent = { Icon(Icons.Default.Link, null, Modifier.padding(start = 24.dp)) },
-            headlineContent = { Text(l.name) },
-            supportingContent = { Text(listOfNotNull(l.summary.ifBlank { null }, if (linkedMissing(l)) "Its plugin isn't installed or is off" else null).joinToString("\n")) },
+            headlineContent = { Text(l.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingContent = if (l.summary.isBlank() && !linkedMissing(l)) {
+                null
+            } else {
+                {
+                    Column {
+                        l.summary.ifBlank { null }?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        if (linkedMissing(l)) Text("Plugin missing or off", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                    }
+                }
+            },
             modifier = Modifier.clickable { if (!linkedMissing(l)) onLinkedSignIn(l) },
         )
     }

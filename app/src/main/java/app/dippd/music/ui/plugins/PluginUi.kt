@@ -96,7 +96,7 @@ private fun MissingPluginScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(Icons.Default.ExtensionOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("This plugin isn't available any more. It may have been turned off or removed.", Modifier.padding(top = 12.dp))
+            Text("This plugin is off or was removed.", Modifier.padding(top = 12.dp))
         }
     }
 }

@@ -18,6 +18,8 @@ data class Connection(
     val summary: String get() = (config["summary"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
 }
 
+class SignInRequiredException(val connectionId: String, message: String = "Sign in again") : IllegalStateException(message)
+
 data class ConnectionDraft(
     val name: String,
     val config: JsonObject,

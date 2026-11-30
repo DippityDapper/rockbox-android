@@ -31,16 +31,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dippd.rockbox.quarry.api.apiCall
+import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.api.AdminProvidersOut
 import app.dippd.rockbox.quarry.api.ProviderOut
 import app.dippd.rockbox.quarry.api.ProviderPatch
-import app.dippd.rockbox.sdk.ui.Loaded
 import app.dippd.rockbox.quarry.ui.LocalShowMessage
 import app.dippd.rockbox.quarry.ui.UiMessage
 import app.dippd.rockbox.quarry.quarry
-import app.dippd.rockbox.sdk.ui.rememberLoader
 import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.rockbox.quarry.ui.providerNames
 import kotlinx.coroutines.launch
@@ -50,7 +50,7 @@ fun ProvidersScreen(onBack: () -> Unit) {
     val container = quarry()
     val showMessage = LocalShowMessage.current
     val admin = container.isAdmin
-    val loader = rememberLoader("providers-$admin") {
+    val loader = rememberApiLoader("providers-$admin") {
         if (admin) container.musicApi.adminProviders()
         else AdminProvidersOut(providers = container.musicApi.providers())
     }
@@ -59,29 +59,28 @@ fun ProvidersScreen(onBack: () -> Unit) {
     fun configure(id: String, patch: ProviderPatch) = container.appScope.launch {
         apiCall { container.musicApi.configureProvider(id, patch) }
             .onSuccess {
+                container.forgetDiscovery()
                 loader.reload(quiet = true)
                 container.refreshMe()
             }
-            .onFailure { showMessage(UiMessage(it.message ?: "Couldn't change it")) }
+            .onFailure { showMessage(UiMessage(it.userMessage)) }
     }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Search providers") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
-                "Where online search looks. Each one sends your searches to the site named under it. " +
-                    (if (admin) "Turning one off here turns it off for everyone. " else "Only admins can turn these on or off for everyone. ") +
-                    "To choose which ones this phone uses, go to Settings › Quarry. " +
-                    "More can be added to the server as plugins (see Quarry's docs/providers.md).",
+                (if (admin) "Turning one off here turns it off for everyone." else "Only admins can turn these on or off.") +
+                    " To choose for this phone, use Settings › Quarry.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
-            Loaded(loader) { data ->
+            ApiLoaded(loader) { data ->
                 data.providers.forEach { providerNames[it.id] = it.name }
                 data.errors.forEach { e ->
                     ListItem(
                         leadingContent = { Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error) },
-                        headlineContent = { Text("A plugin didn't load: ${e.origin}") },
-                        supportingContent = { Text(e.error) },
+                        headlineContent = { Text("Couldn't load provider: ${e.origin}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(e.error, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     )
                 }
                 data.providers.forEach { p -> ProviderCard(p, admin, onToggle = { configure(p.id, ProviderPatch(enabled = it)) }, onSettings = { editing = p }) }
@@ -103,16 +102,16 @@ private fun ProviderCard(p: ProviderOut, admin: Boolean, onToggle: (Boolean) -> 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(p.name, style = MaterialTheme.typography.titleMedium)
+                    Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        listOfNotNull(p.kinds.joinToString(", ") { "${it}s" }.ifEmpty { null }, p.origin?.takeIf { it != "built in" }).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        listOfNotNull(p.kinds.joinToString(", ") { "${it}s" }.ifEmpty { null }?.replaceFirstChar { it.uppercase() }, p.origin?.takeIf { it != "built in" }).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (admin) Switch(checked = p.enabled, onCheckedChange = onToggle)
             }
             if (p.description.isNotBlank()) Text(p.description, style = MaterialTheme.typography.bodyMedium)
-            if (p.contacts.isNotBlank()) Text("Searches go to: ${p.contacts}", style = MaterialTheme.typography.bodySmall)
+            if (p.contacts.isNotBlank()) Text("Sends to ${p.contacts}", style = MaterialTheme.typography.bodySmall)
             if (p.missingSettings.isNotEmpty()) {
                 Text("Needs: " + p.settings.filter { it.key in p.missingSettings }.joinToString { it.label },
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -121,10 +120,10 @@ private fun ProviderCard(p: ProviderOut, admin: Boolean, onToggle: (Boolean) -> 
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 p.settings.forEach { s ->
                     Text("${s.label}: " + when {
-                        !s.isSet -> "not set"
-                        s.secret -> "set"
+                        !s.isSet -> "Not set"
+                        s.secret -> "Saved"
                         else -> s.value.orEmpty()
-                    }, style = MaterialTheme.typography.bodySmall)
+                    }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 TextButton(onClick = onSettings) { Text("Change settings") }
             }
@@ -139,25 +138,26 @@ private fun ProviderSettingsDialog(p: ProviderOut, onDismiss: () -> Unit, onSave
     val clear = remember { p.settings.filter { it.secret }.associate { it.key to mutableStateOf(false) } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(p.name) },
+        title = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 p.settings.forEach { s ->
                     if (s.secret) {
                         OutlinedSecureTextField(
                             state = secret.getValue(s.key),
-                            label = { Text(s.label + if (s.isSet) " (set, leave empty to keep)" else "") },
+                            label = { Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            placeholder = if (s.isSet) { { Text("Saved. Leave empty to keep.", maxLines = 1, overflow = TextOverflow.Ellipsis) } } else null,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (s.isSet) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Remove it", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                Text("Remove saved value", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                 Switch(checked = clear.getValue(s.key).value, onCheckedChange = { clear.getValue(s.key).value = it })
                             }
                         }
                     } else {
                         var value by plain.getValue(s.key)
-                        OutlinedTextField(value = value, onValueChange = { value = it }, singleLine = true, label = { Text(s.label) },
+                        OutlinedTextField(value = value, onValueChange = { value = it }, singleLine = true, label = { Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.fillMaxWidth())
                     }
                     if (s.help.isNotBlank()) Text(s.help, style = MaterialTheme.typography.bodySmall)

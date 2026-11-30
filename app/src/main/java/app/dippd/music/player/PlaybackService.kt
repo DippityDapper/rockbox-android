@@ -2,14 +2,15 @@ package app.dippd.music.player
 
 import android.app.PendingIntent
 import android.content.Intent
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
@@ -17,6 +18,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
@@ -26,6 +28,7 @@ import androidx.media3.session.SessionError
 import app.dippd.music.AppContainer
 import app.dippd.music.MainActivity
 import app.dippd.music.MusicApp
+import app.dippd.music.plugins.HostEvent
 import app.dippd.rockbox.sdk.MixRequest
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -35,10 +38,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.io.File
-import java.io.IOException
+import kotlinx.coroutines.runBlocking
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
@@ -52,9 +53,17 @@ class PlaybackService : MediaLibraryService() {
     private val queueStore by lazy { QueueStore(this) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writer = Dispatchers.IO.limitedParallelism(1)
     private val handler = Handler(Looper.getMainLooper())
 
     private var restoring = false
+
+    private val retriedFromCache = mutableSetOf<String>()
+    private var savedQueue: QueueStore.Snapshot? = null
+
+    @Volatile
+    private var queueChanged = true
+    private var lastSkipNotice = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -62,6 +71,7 @@ class PlaybackService : MediaLibraryService() {
         val prefs = container.prefs.current
 
         val http = OkHttpDataSource.Factory(container.mediaClient)
+            .setContentTypePredicate { type -> PlaybackErrors.isPlayableContentType(type) }
         val network: DataSource.Factory = container.streamCache?.let { cache ->
             CacheDataSource.Factory()
                 .setCache(cache)
@@ -97,30 +107,43 @@ class PlaybackService : MediaLibraryService() {
         container.playReporter = reporter
         tree = LibraryTree(
             library = container.library,
-            downloads = container.db.downloads(),
+            downloaded = { container.offline.doneTracks() },
             artworkUri = { container.artworkUri(it, 300) },
             hasMixes = { container.plugins.hasMixes() },
             mixes = { container.plugins.mixes(MixRequest(container.connections.active.value)) },
         )
 
         player.addListener(object : Player.Listener {
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                if (container.isOffline.value || error.errorCode in NETWORK_ERRORS) {
+            override fun onPlayerError(error: PlaybackException) {
+                if (PlaybackErrors.isFormatError(error)) {
+                    val item = failedItem(error)
+                    val retry = item != null && retriedFromCache.add(item.mediaId)
+                    val again = if (retry) ({ player.prepare(); player.play() }) else null
+                    if (forgetCached(item, again) && retry) return
+                }
+                val networkError = error.errorCode in NETWORK_ERRORS
+                if (networkError) container.network.check()
+                val offline = container.isOffline.value
+                if (offline || networkError) {
                     val next = nextPlayableOffline(player.currentMediaItemIndex)
                     if (next != null) {
+                        if (!container.prefs.current.offlineMode) noticeSkipping()
                         player.seekTo(next, 0L)
                         player.prepare()
                         player.play()
                         return
                     }
-                    PlaybackErrors.message.value = "Offline, and nothing left in the queue is downloaded"
-                    return
+                    if (offline) {
+                        PlaybackErrors.message.value = "You're offline and nothing else in the queue is downloaded"
+                        return
+                    }
                 }
                 PlaybackErrors.message.value = PlaybackErrors.describe(error)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 PlaybackErrors.message.value = null
+                retriedFromCache.clear()
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) =
@@ -129,6 +152,9 @@ class PlaybackService : MediaLibraryService() {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED)) {
                     io.launch { kotlinx.coroutines.delay(300); app.dippd.music.widget.PlayerWidget.refresh(this@PlaybackService) }
+                }
+                if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) {
+                    queueChanged = true
                 }
                 if (events.containsAny(
                         Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
@@ -157,19 +183,20 @@ class PlaybackService : MediaLibraryService() {
             .setSessionActivity(openApp)
             .setBitmapLoader(androidx.media3.datasource.DataSourceBitmapLoader.Builder(this).build())
             .build()
+        container.player.connect()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        saveNow()
+        saveNow(blocking = true)
         if (!player.playWhenReady || player.mediaItemCount == 0 || player.playbackState == Player.STATE_ENDED) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
-        saveNow()
+        saveNow(blocking = true)
         handler.removeCallbacksAndMessages(null)
         reporter.stop()
         volume.stop()
@@ -211,10 +238,64 @@ class PlaybackService : MediaLibraryService() {
         handler.postDelayed(saveRunnable, 1_000)
     }
 
-    private fun saveNow() {
+    private fun saveNow(blocking: Boolean = false) {
         if (restoring) return
-        runCatching { queueStore.save(player) { sessionPlayer.savedRanks(it) } }
-            .onFailure { android.util.Log.w("PlaybackService", "queue not saved", it) }
+        runCatching {
+            val previous = savedQueue
+            val full = queueChanged || previous == null
+            val snapshot = if (full || previous == null) {
+                queueStore.snapshot(player) { sessionPlayer.savedRanks(it) }.also {
+                    savedQueue = it
+                    queueChanged = false
+                }
+            } else {
+                previous
+            }
+            val position = queueStore.position(player, snapshot)
+            val write = {
+                runCatching { if (full) queueStore.writeFull(snapshot, position) else queueStore.writePosition(snapshot, position) }
+                    .onFailure {
+                        queueChanged = true
+                        android.util.Log.w("PlaybackService", "queue not saved", it)
+                    }
+                Unit
+            }
+            if (blocking) runBlocking(writer) { write() } else io.launch(writer) { write() }
+        }.onFailure { android.util.Log.w("PlaybackService", "queue not saved", it) }
+    }
+
+    private fun noticeSkipping() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!container.inForeground || now - lastSkipNotice < SKIP_NOTICE_MS) return
+        lastSkipNotice = now
+        container.plugins.emit(HostEvent.Message("Can't reach your server. Playing downloaded songs."))
+    }
+
+    private fun failedItem(error: PlaybackException): MediaItem? {
+        val uid = (error as? ExoPlaybackException)?.mediaPeriodId?.periodUid
+        if (uid != null) {
+            val timeline = player.currentTimeline
+            val index = timeline.getIndexOfPeriod(uid)
+            if (index != C.INDEX_UNSET) {
+                val window = timeline.getPeriod(index, Timeline.Period()).windowIndex
+                return timeline.getWindow(window, Timeline.Window()).mediaItem
+            }
+        }
+        return player.currentMediaItem
+    }
+
+    private fun forgetCached(item: MediaItem?, then: (() -> Unit)? = null): Boolean {
+        val cache = container.streamCache ?: return false
+        val uri = (item?.localConfiguration?.uri ?: item?.requestMetadata?.mediaUri)?.toString() ?: return false
+        val keys = container.streamResolver.cacheKeysFor(uri)
+        if (keys.isEmpty()) return false
+        io.launch {
+            keys.forEach { key ->
+                runCatching { cache.removeResource(key) }.onFailure { android.util.Log.w("PlaybackService", "cache entry not removed", it) }
+            }
+            if (then != null) scope.launch { then() }
+        }
+        return true
     }
 
     private fun restore() {
@@ -335,7 +416,7 @@ class PlaybackService : MediaLibraryService() {
         private suspend fun voiceSearch(query: String): List<app.dippd.rockbox.sdk.Track> {
             container.plugins.awaitReady()
             if (query.isBlank()) {
-                return container.offline.all.first().mapNotNull { it.track() }.shuffled().take(50)
+                return container.offline.doneTracks().shuffled().take(50)
                     .ifEmpty { container.library.local.tracks().shuffled().take(50) }
             }
             val q = query.trim().lowercase()
@@ -365,9 +446,12 @@ private class NoRetryOnRefusal : androidx.media3.exoplayer.upstream.DefaultLoadE
     override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val e = loadErrorInfo.exception
         if (e is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException && e.responseCode in 400..499) return C.TIME_UNSET
+        if (e is androidx.media3.datasource.HttpDataSource.InvalidContentTypeException) return C.TIME_UNSET
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
+
+private const val SKIP_NOTICE_MS = 60_000L
 
 private val NETWORK_ERRORS = setOf(
     androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

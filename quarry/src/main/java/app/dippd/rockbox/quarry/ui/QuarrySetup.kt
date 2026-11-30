@@ -30,7 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import app.dippd.rockbox.quarry.api.toApiException
+import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.quarry
 import app.dippd.rockbox.sdk.SetupScope
 import app.dippd.rockbox.sdk.ui.BackButton
@@ -68,7 +68,7 @@ fun QuarrySetup(scope: SetupScope) {
                 }
                 .onFailure {
                     busy = false
-                    error = it.toApiException().message ?: "Couldn't sign in"
+                    error = it.userMessage
                 }
         }
     }
@@ -89,8 +89,7 @@ fun QuarrySetup(scope: SetupScope) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Quarry runs next to your Navidrome server and adds online search, downloads, discovery and library tools. " +
-                    "Sign in with your Navidrome account. Your password is only used to sign in and is never saved.",
+                "Adds online search, downloads and discovery to Navidrome. Sign in with your Navidrome account. Your password isn't saved.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             OutlinedTextField(quarryUrl, { quarryUrl = it }, label = { Text("Quarry address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -110,7 +109,7 @@ fun QuarrySetup(scope: SetupScope) {
             OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { signIn() }, enabled = !busy && quarryUrl.length > 8 && navidromeUrl.length > 8 && username.isNotBlank() && password.isNotEmpty()) {
                     Text("Sign in")

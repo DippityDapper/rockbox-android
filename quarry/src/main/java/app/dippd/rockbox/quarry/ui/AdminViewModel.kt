@@ -9,6 +9,7 @@ import app.dippd.rockbox.quarry.data.AiEvalProgress
 import app.dippd.rockbox.quarry.data.ServerEvent
 import app.dippd.rockbox.quarry.data.StreamItem
 import app.dippd.rockbox.quarry.api.apiCall
+import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.api.AiSettingsOut
 import app.dippd.rockbox.quarry.api.AiSettingsPatch
 import app.dippd.rockbox.quarry.api.CookiesOut
@@ -101,7 +102,7 @@ class AdminViewModel(private val container: QuarryCore) : ViewModel() {
                 _ui.update { ui ->
                     ui.copy(lastUpdate = record, updating = ui.updating.takeIf { it != record.component })
                 }
-                messages.show("${record.component}: ${record.result}" + (record.message?.let { " ($it)" } ?: ""))
+                messages.show(listOfNotNull(record.component, record.result, record.message).joinToString(" · "))
                 loadYtdlp(spinner = false)
             }
             is ServerEvent.ModelPull -> {
@@ -127,7 +128,7 @@ class AdminViewModel(private val container: QuarryCore) : ViewModel() {
         if (spinner) _ui.update { it.copy(ytdlp = LoadState.Loading) }
         val r = apiCall { api.ytdlpStatus() }
         _ui.update { ui ->
-            val state = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.message ?: "Failed") })
+            val state = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.userMessage) })
             val idle = r.getOrNull()?.running == false
             ui.copy(ytdlp = state, updating = if (clearIfIdle && idle) null else ui.updating)
         }
@@ -141,24 +142,24 @@ class AdminViewModel(private val container: QuarryCore) : ViewModel() {
         viewModelScope.launch {
             apiCall { api.ytdlpUpdate(UpdateNowRequest(component, _ui.value.force)) }
                 .onSuccess { started ->
-                    if (started.status == "already_running") messages.show("An update check is already running; its result will show up here.")
+                    if (started.status == "already_running") messages.show("An update is already running.")
                 }
                 .onFailure { e ->
                     _ui.update { it.copy(updating = null) }
-                    messages.show(e.message ?: "Failed")
+                    messages.show(e.userMessage)
                 }
         }
     }
 
     fun loadCookies() = viewModelScope.launch {
         val r = apiCall { api.cookies() }
-        _ui.update { it.copy(cookies = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.message ?: "Failed") })) }
+        _ui.update { it.copy(cookies = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.userMessage) })) }
     }
 
     fun loadAi() = viewModelScope.launch {
         apiCall { api.aiSettings() }
             .onSuccess { s -> _ui.update { it.copy(ai = s, aiForm = AiForm.of(s), aiError = null) } }
-            .onFailure { e -> _ui.update { it.copy(aiError = e.message) } }
+            .onFailure { e -> _ui.update { it.copy(aiError = e.userMessage) } }
     }
 
     fun editAi(transform: AiForm.() -> AiForm) = _ui.update { ui -> ui.copy(aiForm = ui.aiForm?.transform(), aiError = null) }
@@ -193,14 +194,14 @@ class AdminViewModel(private val container: QuarryCore) : ViewModel() {
                     apiKey.clearText()
                     messages.show(done)
                 }
-                .onFailure { e -> _ui.update { it.copy(aiSaving = false, aiError = e.message) } }
+                .onFailure { e -> _ui.update { it.copy(aiSaving = false, aiError = e.userMessage) } }
         }
     }
 
     fun loadModels(spinner: Boolean = true) = viewModelScope.launch {
         if (spinner) _ui.update { it.copy(models = LoadState.Loading) }
         val r = apiCall { api.aiModels() }
-        _ui.update { it.copy(models = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.message ?: "Failed") })) }
+        _ui.update { it.copy(models = r.fold({ v -> LoadState.Ready(v) }, { e -> LoadState.Error(e.userMessage) })) }
     }
 
     fun setPullName(name: String) = _ui.update { it.copy(pullName = name) }
@@ -211,18 +212,18 @@ class AdminViewModel(private val container: QuarryCore) : ViewModel() {
         viewModelScope.launch {
             apiCall { api.pullModel(ModelPullRequest(name)) }
                 .onSuccess { started -> _ui.update { it.copy(pullName = "", pulls = it.pulls + (name to ModelPullEvent(started.model, status = started.status))) } }
-                .onFailure { messages.show(it.message ?: "Failed") }
+                .onFailure { messages.show(it.userMessage) }
         }
     }
 
     fun deleteModel(name: String) = viewModelScope.launch {
         apiCall { api.deleteModel(name) }
-            .onSuccess { r -> if (r.isSuccessful) messages.show("Deleted $name") else messages.show("Delete failed: HTTP ${r.code()}") }
-            .onFailure { messages.show(it.message ?: "Failed") }
+            .onSuccess { r -> if (r.isSuccessful) messages.show("Deleted $name") else messages.show("Couldn't delete $name (${r.code()})") }
+            .onFailure { messages.show(it.userMessage) }
         loadModels(spinner = false)
     }
 
-    fun setEvalLimit(v: String) = _ui.update { it.copy(evalLimit = v.filter({ it.isDigit() })) }
+    fun setEvalLimit(v: String) = _ui.update { it.copy(evalLimit = v.filter { it.isDigit() }) }
 
     fun loadEvals() = viewModelScope.launch {
         apiCall { api.evals() }.onSuccess { list -> _ui.update { it.copy(evals = list.items) } }
@@ -233,7 +234,7 @@ class AdminViewModel(private val container: QuarryCore) : ViewModel() {
         viewModelScope.launch {
             apiCall { api.startEval(EvalRequest(limit = limit)) }
                 .onSuccess { run -> _ui.update { it.copy(evalRun = run, evalError = null) } }
-                .onFailure { e -> _ui.update { it.copy(evalError = e.message) } }
+                .onFailure { e -> _ui.update { it.copy(evalError = e.userMessage) } }
         }
     }
 

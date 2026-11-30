@@ -17,7 +17,7 @@ A plugin is a separate app. Anyone can write one and share it, with nothing to m
 
 - **Playback:** background playback, lock screen, Bluetooth, Android Auto (browse and voice), home-screen widget, quick-settings tile.
 - **Queue:** play next, add to queue, drag to reorder, shuffle and repeat, saved across restarts.
-- **Sound:** fade between songs, ReplayGain volume levelling, equalizer and bass boost, skip silence, sleep timer.
+- **Sound:** fade between songs, ReplayGain volume leveling, equalizer and bass boost, skip silence, sleep timer.
 - **Your music:** music already on the phone, with lyrics from the files' own tags. Playlists and likes kept on the phone, play history and listening stats.
 - **Songs:** every song on a server in one list you can search by title, artist or album and sort by title, artist, album, recently added, most or recently played, year or length.
 - **Playlists:** each playlist can be shown sorted the same ways, remembered per playlist on the phone. The playlist's own order never changes.
@@ -70,8 +70,8 @@ The app's name is set in one place: `appName` in `gradle.properties`.
 ## Set up
 
 1. Install Rockbox. It plays the music on your phone right away.
-2. To stream from a server, open **Settings → Connections → Add** and pick Navidrome. `http://` works on your home network; use `https://` over the internet.
-3. To use Quarry, install the Quarry plugin app and sign in under **Connections**. One sign-in sets up both Quarry and Navidrome. A plugin signed with a different key than Rockbox needs **Trust** under **Settings → Plugins** first.
+2. To stream from a server, open **Settings → Servers → Add a server** and pick Navidrome. `http://` works on your home network; use `https://` over the internet.
+3. To use Quarry, install the Quarry plugin and sign in under **Settings → Servers**. One sign-in sets up both Quarry and Navidrome. A plugin signed with a different key than Rockbox needs **Trust** under **Settings → Plugins** first.
 
 ## How it's built
 

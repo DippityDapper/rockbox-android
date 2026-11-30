@@ -1,5 +1,9 @@
 package app.dippd.rockbox.navidrome.api
 
+import kotlinx.coroutines.CancellationException
+import retrofit2.HttpException
+import java.io.IOException
+
 class SubsonicRepository(private val api: () -> SubsonicApi) {
     suspend fun ping(): SubsonicResponse = api().ping().unwrap()
 
@@ -8,18 +12,18 @@ class SubsonicRepository(private val api: () -> SubsonicApi) {
     suspend fun artists(): List<ArtistIndexEntry> = api().getArtists().unwrap().artists?.index.orEmpty()
 
     suspend fun artist(id: String): ArtistWithAlbums =
-        api().getArtist(id).unwrap().artist ?: throw SubsonicException(70, "artist not found")
+        api().getArtist(id).unwrap().artist ?: throw SubsonicException(SubsonicException.NOT_FOUND, "Artist not found")
 
     suspend fun artistInfo(id: String): ArtistInfo? = api().getArtistInfo2(id).unwrap().artistInfo2
 
     suspend fun topSongs(artistName: String, count: Int = 20): List<Song> =
         api().getTopSongs(artistName, count).unwrap().topSongs?.song.orEmpty()
 
-        suspend fun similarSongs(id: String, count: Int = 50): List<Song> =
+    suspend fun similarSongs(id: String, count: Int = 50): List<Song> =
         api().getSimilarSongs2(id, count).unwrap().similarSongs2?.song.orEmpty()
 
     suspend fun album(id: String): AlbumWithSongs =
-        api().getAlbum(id).unwrap().album ?: throw SubsonicException(70, "album not found")
+        api().getAlbum(id).unwrap().album ?: throw SubsonicException(SubsonicException.NOT_FOUND, "Album not found")
 
     suspend fun albumInfo(id: String): AlbumInfo? = api().getAlbumInfo2(id).unwrap().albumInfo
 
@@ -33,7 +37,7 @@ class SubsonicRepository(private val api: () -> SubsonicApi) {
     ): List<Album> = api().getAlbumList2(type, size, offset, fromYear, toYear, genre).unwrap().albumList2?.album.orEmpty()
 
     suspend fun song(id: String): Song =
-        api().getSong(id).unwrap().song ?: throw SubsonicException(70, "song not found")
+        api().getSong(id).unwrap().song ?: throw SubsonicException(SubsonicException.NOT_FOUND, "Song not found")
 
     suspend fun randomSongs(size: Int = 50, genre: String? = null, fromYear: Int? = null, toYear: Int? = null): List<Song> =
         api().getRandomSongs(size, genre, fromYear, toYear).unwrap().randomSongs?.song.orEmpty()
@@ -51,10 +55,16 @@ class SubsonicRepository(private val api: () -> SubsonicApi) {
     suspend fun playlists(): List<Playlist> = api().getPlaylists().unwrap().playlists?.playlist.orEmpty()
 
     suspend fun playlist(id: String): Playlist =
-        api().getPlaylist(id).unwrap().playlist ?: throw SubsonicException(70, "playlist not found")
+        api().getPlaylist(id).unwrap().playlist ?: throw SubsonicException(SubsonicException.NOT_FOUND, "Playlist not found")
 
-    suspend fun createPlaylist(name: String, songIds: List<String> = emptyList()): Playlist? =
-        api().createPlaylist(name, songIds).unwrap().playlist
+    suspend fun createPlaylist(name: String, songIds: List<String> = emptyList()): Playlist? {
+        val chunks = QueryChunks.songIds(songIds)
+        val created = api().createPlaylist(name, chunks.firstOrNull().orEmpty()).unwrap().playlist
+        if (chunks.size <= 1) return created
+        val made = created ?: playlists().filter { it.name == name }.maxByOrNull { it.created.orEmpty() } ?: return null
+        for (chunk in chunks.drop(1)) api().updatePlaylist(made.id, add = chunk).unwrap()
+        return made.copy(songCount = songIds.size, entry = emptyList())
+    }
 
     suspend fun updatePlaylist(
         id: String,
@@ -71,9 +81,17 @@ class SubsonicRepository(private val api: () -> SubsonicApi) {
         api().deletePlaylist(id).unwrap()
     }
 
+    suspend fun addToPlaylist(id: String, songIds: List<String>) {
+        for (chunk in QueryChunks.songIds(songIds)) api().updatePlaylist(id, add = chunk).unwrap()
+    }
+
+    suspend fun removeFromPlaylist(id: String, indexes: List<Int>) {
+        for (chunk in QueryChunks.removals(indexes)) api().updatePlaylist(id, removeIndexes = chunk).unwrap()
+    }
+
     suspend fun replacePlaylistSongs(id: String, currentCount: Int, songIds: List<String>) {
-        api().updatePlaylist(id, removeIndexes = (0 until currentCount).toList()).unwrap()
-        if (songIds.isNotEmpty()) api().updatePlaylist(id, add = songIds).unwrap()
+        addToPlaylist(id, songIds)
+        removeFromPlaylist(id, (0 until currentCount).toList())
     }
 
     suspend fun star(songIds: List<String> = emptyList(), albumIds: List<String> = emptyList(), artistIds: List<String> = emptyList()) {
@@ -95,12 +113,12 @@ class SubsonicRepository(private val api: () -> SubsonicApi) {
     suspend fun nowPlaying(): List<NowPlayingEntry> = api().getNowPlaying().unwrap().nowPlaying?.entry.orEmpty()
 
     suspend fun lyrics(song: Song): StructuredLyrics? {
-        val structured = unlessConnectionFails { api().getLyricsBySongId(song.id).unwrap().lyricsList?.structuredLyrics.orEmpty() }
+        val structured = noLyricsUnlessFailed { api().getLyricsBySongId(song.id).unwrap().lyricsList?.structuredLyrics.orEmpty() }
             .orEmpty()
             .filter { set -> set.line.any { it.value.isNotBlank() } }
         structured.firstOrNull { it.synced }?.let { return it }
         structured.firstOrNull()?.let { return it }
-        val plain = unlessConnectionFails { api().getLyrics(song.artist, song.title).unwrap().lyrics?.value }
+        val plain = noLyricsUnlessFailed { api().getLyrics(song.artist, song.title).unwrap().lyrics?.value }
         if (plain.isNullOrBlank()) return null
         return StructuredLyrics(synced = false, line = plain.lines().map { LyricLine(null, it) })
     }
@@ -127,7 +145,9 @@ class SubsonicRepository(private val api: () -> SubsonicApi) {
     suspend fun user(username: String): SubsonicUser? = api().getUser(username).unwrap().user
 
     companion object {
-                fun SubsonicEnvelope.unwrap(): SubsonicResponse {
+        private val NO_LYRICS_CODES = setOf(0, 30, SubsonicException.NOT_FOUND)
+
+        fun SubsonicEnvelope.unwrap(): SubsonicResponse {
             val r = response
             if (r.status != "ok") {
                 val error = r.error ?: SubsonicError(0, "the server answered status=${r.status}")
@@ -137,13 +157,17 @@ class SubsonicRepository(private val api: () -> SubsonicApi) {
         }
     }
 
-    private inline fun <T> unlessConnectionFails(block: () -> T): T? = try {
+    private inline fun <T> noLyricsUnlessFailed(block: () -> T): T? = try {
         block()
-    } catch (e: java.io.IOException) {
+    } catch (e: CancellationException) {
         throw e
-    } catch (e: kotlinx.coroutines.CancellationException) {
+    } catch (e: IOException) {
         throw e
+    } catch (e: SubsonicException) {
+        if (e.code in NO_LYRICS_CODES) null else throw IOException(e.message, e)
+    } catch (e: HttpException) {
+        if (e.code() == 404) null else throw IOException("Server error (${e.code()})", e)
     } catch (e: Exception) {
-        null
+        throw IOException(e.message, e)
     }
 }

@@ -21,10 +21,10 @@ Both are signed with the same key, so Rockbox trusts the Quarry plugin on its ow
 
 ## Updates
 
-Rockbox checks GitHub for a new release once a day. **Settings → Updates** lists Rockbox and each plugin app:
+Rockbox checks GitHub for a new release once a day. **Settings → Updates** lists Rockbox and each plugin:
 
-- **Update automatically** is on for each of them unless you turn it off. New versions then install on their own as soon as Rockbox finds them, plugins first. When Rockbox updates itself it restarts, and music that was playing carries on afterwards.
-- With it off, Home and Settings → Updates say **Update available**, with an **Update** button. A plugin's page under Settings → Plugins has the same button and switch.
+- **Update automatically** is on for each of them unless you turn it off. New versions then install on their own as soon as Rockbox finds them: Rockbox first, then its plugins. When Rockbox updates itself it restarts, music that was playing carries on, and the plugins update right after. A plugin that needs a newer Rockbox waits until Rockbox has updated.
+- With it off, Home says **Update available** and Settings → Updates shows the new version, each with an **Update** button. A plugin's page under Settings → Plugins has the same button and switch.
 - **Check now** looks for a new release right away.
 - With Quarry, your server also watches for new releases and tells Rockbox within about 15 minutes of one coming out.
 

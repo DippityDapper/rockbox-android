@@ -46,7 +46,9 @@ import app.dippd.rockbox.sdk.ui.EmptyBox
 import app.dippd.rockbox.sdk.ui.LoadingBox
 import app.dippd.rockbox.sdk.ui.SectionTitle
 import app.dippd.rockbox.sdk.ui.friendlyMessage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -111,9 +113,15 @@ private fun LibraryResults(query: String, offline: Boolean) {
         results = null
         error = null
         val local = container.library.searchLocal(query)
-        val downloaded = container.db.downloads().doneNow().mapNotNull { it.track() }.filter { t ->
+        val downloaded = if (!offline) {
+            emptyList()
+        } else {
             val q = query.lowercase()
-            t.title.lowercase().contains(q) || t.artistLine.lowercase().contains(q) || t.album?.name?.lowercase()?.contains(q) == true
+            withContext(Dispatchers.Default) {
+                container.offline.doneTracks().filter { t ->
+                    t.title.lowercase().contains(q) || t.artistLine.lowercase().contains(q) || t.album?.name?.lowercase()?.contains(q) == true
+                }
+            }
         }
         val remote = if (offline) {
             Result.success(emptyList())
@@ -122,11 +130,11 @@ private fun LibraryResults(query: String, offline: Boolean) {
         }
         error = remote.exceptionOrNull()?.friendlyMessage()
         val playlists = container.library.collections.search("local", query, Page(0, 50)).items
-        results = (remote.getOrDefault(emptyList()) + (if (offline) downloaded else emptyList()) + playlists + local).distinctBy { it.id }
+        results = (remote.getOrDefault(emptyList()) + downloaded + playlists + local).distinctBy { it.id }
     }
     val list = results
     when {
-        query.isBlank() -> EmptyBox(if (offline) "Search the music on this phone" else "Search your library")
+        query.isBlank() -> EmptyBox(if (offline) "Search music on this phone" else "Search your library")
         list == null -> LoadingBox()
         list.isEmpty() -> EmptyBox(error ?: "Nothing found")
         else -> {

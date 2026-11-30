@@ -15,6 +15,7 @@ import app.dippd.music.BuildConfig
 import app.dippd.music.MainActivity
 import app.dippd.music.MusicApp
 import app.dippd.music.data.Notifications
+import app.dippd.rockbox.sdk.RockboxSdk
 import java.io.File
 import java.security.MessageDigest
 
@@ -66,7 +67,7 @@ object ApkInstaller {
         val pm = context.packageManager
         val archive = archiveInfo(pm, file) ?: return "The download isn't an Android app."
         if (archive.packageName != packageName) return "The download is a different app (${archive.packageName})."
-        val installed = runCatching { installedInfo(pm, packageName) }.getOrNull() ?: return "$packageName isn't installed any more."
+        val installed = runCatching { installedInfo(pm, packageName) }.getOrNull() ?: return "$packageName isn't installed anymore."
         if (PackageInfoCompat.getLongVersionCode(archive) <= PackageInfoCompat.getLongVersionCode(installed)) {
             return "The download isn't newer than the version on this phone."
         }
@@ -76,6 +77,21 @@ object ApkInstaller {
             return "The download is signed with a different key than the copy on this phone, so Android won't install it over it."
         }
         return null
+    }
+
+    @Suppress("DEPRECATION")
+    fun needsNewerSdk(context: Context, file: File): Boolean {
+        val pm = context.packageManager
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            pm.getPackageArchiveInfo(file.path, PackageManager.PackageInfoFlags.of(PackageManager.GET_META_DATA.toLong()))
+        } else {
+            pm.getPackageArchiveInfo(file.path, PackageManager.GET_META_DATA)
+        }
+        val meta = info?.applicationInfo?.metaData ?: return false
+        val major = meta.getInt(RockboxSdk.META_SDK_MAJOR, -1)
+        val minor = meta.getInt(RockboxSdk.META_SDK_MINOR, -1)
+        if (major < 0 || minor < 0) return false
+        return major > RockboxSdk.major || (major == RockboxSdk.major && minor > RockboxSdk.minor)
     }
 
     @Suppress("DEPRECATION")

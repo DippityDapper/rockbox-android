@@ -32,7 +32,7 @@ class NavidromeAuth(private val client: OkHttpClient) {
         } catch (e: HttpException) {
             when (e.code()) {
                 401, 403 -> throw ApiException(e.code(), "bad_credentials", "Wrong username or password")
-                429 -> throw ApiException(429, "too_many_attempts", "Too many sign-in attempts, wait a minute and try again")
+                429 -> throw ApiException(429, "too_many_attempts", "Too many tries. Wait a minute and try again.")
                 else -> return null
             }
         } catch (e: SerializationException) {

@@ -1,5 +1,10 @@
 package app.dippd.rockbox.navidrome
 
+import android.content.Context
+import android.net.ConnectivityManager
+import app.dippd.rockbox.navidrome.api.Artist
+import app.dippd.rockbox.navidrome.api.NowPlayingEntry
+import app.dippd.rockbox.navidrome.api.Share
 import app.dippd.rockbox.navidrome.api.SubsonicApi
 import app.dippd.rockbox.navidrome.api.SubsonicAuthInterceptor
 import app.dippd.rockbox.navidrome.api.SubsonicCredentials
@@ -22,15 +27,26 @@ import app.dippd.rockbox.sdk.PlaylistEdit
 import app.dippd.rockbox.sdk.PluginContext
 import app.dippd.rockbox.sdk.Quality
 import app.dippd.rockbox.sdk.Shelf
+import app.dippd.rockbox.sdk.SignInRequiredException
 import app.dippd.rockbox.sdk.StreamContext
 import app.dippd.rockbox.sdk.StreamRequest
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.okhttp.okHttp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
     override val id = SOURCE
@@ -39,28 +55,55 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
     class Client(val url: String, val credentials: SubsonicCredentials, val repo: SubsonicRepository) {
         val urls = SubsonicUrls { url }
         val serverKey: String = Integer.toHexString(url.hashCode())
+        val profile: String = LibrarySnapshot.profile(url, credentials.username)
+
+        private val artistsLock = Mutex()
+        private var artists: Pair<Long, List<Artist>>? = null
 
         fun signed(raw: String): String = SubsonicAuthInterceptor.withAuth(raw.toHttpUrl(), credentials).toString()
+
+        suspend fun artists(fresh: Boolean): List<Artist> = artistsLock.withLock {
+            val now = System.currentTimeMillis()
+            artists?.takeIf { !fresh && now - it.first < ARTISTS_MAX_AGE_MS }?.second
+                ?: repo.artists().flatMap { it.artist }.also { artists = now to it }
+        }
     }
 
     private val clients = ConcurrentHashMap<String, Client>()
     private val snapshots = ConcurrentHashMap<String, LibrarySnapshot>()
+    private val swept = AtomicBoolean(false)
 
     fun forget(connection: String) {
         clients.remove(connection)
         snapshots.remove(connection)
+        ctx.scope.launch(Dispatchers.IO) {
+            runCatching { LibrarySnapshot.deleteFiles(ctx.filesDir, connection, currentProfile(connection)) }
+        }
+    }
+
+    suspend fun removed(connection: String) {
+        clients.remove(connection)
+        snapshots.remove(connection)
+        withContext(Dispatchers.IO) { runCatching { LibrarySnapshot.deleteFiles(ctx.filesDir, connection) } }
+    }
+
+    private fun currentProfile(connection: String): String? {
+        val c = ctx.connections.get(connection) ?: return null
+        val url = (c.config["url"] as? JsonPrimitive)?.content ?: return null
+        val user = ctx.connections.secrets(connection)["username"] ?: (c.config["username"] as? JsonPrimitive)?.content ?: return null
+        return LibrarySnapshot.profile(url, user)
     }
 
     fun client(connection: String): Client {
         clients[connection]?.let { return it }
-        val c = ctx.connections.get(connection) ?: throw NotFoundException("This server connection is gone")
-        val url = (c.config["url"] as? JsonPrimitive)?.content ?: throw IllegalStateException("No server address")
+        val c = ctx.connections.get(connection) ?: throw NotFoundException("This server was removed.")
+        val url = (c.config["url"] as? JsonPrimitive)?.content
+            ?: throw SignInRequiredException(connection, "Sign in to ${c.name} again in Settings › Servers.")
         val secrets = ctx.connections.secrets(connection)
-        val creds = SubsonicCredentials(
-            secrets["username"] ?: (c.config["username"] as? JsonPrimitive)?.content ?: "",
-            secrets["salt"] ?: throw IllegalStateException("Signed out of ${c.name}. Sign in again in Settings › Connections."),
-            secrets["token"] ?: throw IllegalStateException("Signed out of ${c.name}. Sign in again in Settings › Connections."),
-        )
+        val salt = secrets["salt"]
+        val token = secrets["token"]
+        if (salt == null || token == null) throw SignInRequiredException(connection, "Signed out of ${c.name}. Sign in again in Settings › Servers.")
+        val creds = SubsonicCredentials(secrets["username"] ?: (c.config["username"] as? JsonPrimitive)?.content ?: "", salt, token)
         val http = ctx.okHttp.newBuilder().addInterceptor(SubsonicAuthInterceptor { creds }).build()
         val api = createService(url, http, SubsonicApi::class.java)
         return Client(url, creds, SubsonicRepository { api }).also { clients[connection] = it }
@@ -68,10 +111,27 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
 
     private fun repo(connection: String) = client(connection).repo
 
-    private suspend fun <T> call(block: suspend () -> T): T = try {
+    private fun signInExpired(connection: String): SignInRequiredException {
+        val name = ctx.connections.get(connection)?.name ?: "your server"
+        return SignInRequiredException(connection, "Sign-in to $name expired. Sign in again in Settings › Servers.")
+    }
+
+    private suspend fun <T> call(connection: String, block: suspend () -> T): T = try {
         block()
     } catch (e: SubsonicException) {
-        if (e.code == 70) throw NotFoundException(e.message) else throw e
+        throw when {
+            e.code == SubsonicException.NOT_FOUND -> NotFoundException(e.message)
+            e.rejectsSignIn -> signInExpired(connection)
+            else -> e
+        }
+    }
+
+    private suspend fun <T> optional(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     override fun capabilities(connection: String) = setOf(
@@ -80,7 +140,7 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
     )
 
     override suspend fun ping(connection: String): Boolean {
-        repo(connection).ping()
+        call(connection) { repo(connection).ping() }
         return true
     }
 
@@ -96,31 +156,33 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         folder(connection, Folders.RECENT, "Recently played"),
     )
 
-    override suspend fun home(connection: String): List<Shelf> = coroutineScope {
+    override suspend fun home(connection: String): List<Shelf> = call(connection) {
         val repo = repo(connection)
-        fun shelf(type: String, title: String) = async {
-            runCatching { repo.albumList(type, 20) }.getOrNull()?.let { albums ->
-                Shelf(type, title, albums.map { it.toCollection(connection) }, id(Kind.FOLDER, connection, type))
-            }
+        val outcomes = coroutineScope {
+            HOME_SHELVES.map { (type, title) ->
+                async {
+                    try {
+                        val albums = repo.albumList(type, 20).map { it.toCollection(connection) }
+                        Result.success(Shelf(type, title, albums, id(Kind.FOLDER, connection, type)))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+            }.awaitAll()
         }
-        listOf(
-            shelf(Folders.RECENT, "Jump back in"),
-            shelf(Folders.NEWEST, "Recently added"),
-            shelf(Folders.FREQUENT, "Most played"),
-            shelf(Folders.RANDOM, "Something different"),
-        ).mapNotNull { it.await() }.filter { it.items.isNotEmpty() }
+        homeShelves(outcomes)
     }
 
-    override suspend fun browse(id: ItemId, page: Page): PageOf<Item> = call {
+    override suspend fun browse(id: ItemId, page: Page): PageOf<Item> = call(id.connection) {
         val c = id.connection
-        val repo = repo(c)
+        val client = client(c)
+        val repo = client.repo
         when (id.kind) {
             Kind.FOLDER -> when (id.key) {
                 Folders.PLAYLISTS -> PageOf(repo.playlists().map { it.toCollection(c) })
-                Folders.ARTISTS -> {
-                    val all = repo.artists().flatMap { it.artist }.map { it.toCollection(c) }
-                    slice(all, page)
-                }
+                Folders.ARTISTS -> slice(client.artists(fresh = page.offset == 0).map { it.toCollection(c) }, page)
                 Folders.ALBUMS -> albumPage(repo.albumList("alphabeticalByName", page.size, page.offset).map { it.toCollection(c) }, page)
                 Folders.SONGS -> {
                     val songs = repo.search("", songCount = page.size, songOffset = page.offset, artistCount = 0, albumCount = 0).song
@@ -134,10 +196,10 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
                 else -> PageOf(emptyList())
             }
             Kind.ALBUM -> PageOf(repo.album(id.key).song.map { it.toTrack(c) })
-            Kind.ARTIST -> coroutineScope {
+            Kind.ARTIST -> {
                 val artist = repo.artist(id.key)
-                val top = async { runCatching { repo.topSongs(artist.name, 10) }.getOrDefault(emptyList()) }
-                PageOf(top.await().map { it.toTrack(c) } + artist.album.map { it.toCollection(c) })
+                val top = withTimeoutOrNull(EXTRA_TIMEOUT_MS) { optional { repo.topSongs(artist.name, 10) } }.orEmpty()
+                PageOf(top.map { it.toTrack(c) } + artist.album.map { it.toCollection(c) })
             }
             Kind.PLAYLIST -> PageOf(repo.playlist(id.key).entry.map { it.toTrack(c) })
             Kind.GENRE -> albumPage(repo.albumList("byGenre", page.size, page.offset, genre = id.key).map { it.toCollection(c) }, page)
@@ -153,7 +215,7 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         return PageOf(all.subList(from, to), to < all.size)
     }
 
-    override suspend fun item(id: ItemId): Item? = call {
+    override suspend fun item(id: ItemId): Item? = call(id.connection) {
         val c = id.connection
         val repo = repo(c)
         when (id.kind) {
@@ -161,10 +223,10 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
             Kind.ALBUM -> repo.album(id.key).let { it.asAlbum().toCollection(c).copy(count = it.song.size) }
             Kind.ARTIST -> coroutineScope {
                 val artist = async { repo.artist(id.key) }
-                val info = async { runCatching { repo.artistInfo(id.key) }.getOrNull() }
+                val info = async { withTimeoutOrNull(EXTRA_TIMEOUT_MS) { optional { repo.artistInfo(id.key) } } }
                 val base = artist.await().toCollection(c)
-                val bio = info.await()?.biography?.replace(Regex("<[^>]*>"), "")?.trim()
-                base.copy(extras = kotlinx.serialization.json.JsonObject(base.extras + listOfNotNull(bio?.let { "biography" to JsonPrimitive(it) }).toMap()))
+                val bio = info.await()?.biography?.replace(Regex("<[^>]*>"), "")?.trim()?.takeIf { it.isNotEmpty() }
+                base.copy(extras = JsonObject(base.extras + listOfNotNull(bio?.let { "biography" to JsonPrimitive(it) }).toMap()))
             }
             Kind.PLAYLIST -> repo.playlist(id.key).toCollection(c)
             Kind.GENRE -> Collection(id, id.key)
@@ -178,7 +240,7 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         }
     }
 
-    override suspend fun search(connection: String, query: String, page: Page): PageOf<Item> = call {
+    override suspend fun search(connection: String, query: String, page: Page): PageOf<Item> = call(connection) {
         val r = repo(connection).search(query, songCount = page.size, songOffset = page.offset, artistCount = if (page.offset == 0) 10 else 0, albumCount = if (page.offset == 0) 10 else 0)
         PageOf(r.artist.map { it.toCollection(connection) } + r.album.map { it.toCollection(connection) } + r.song.map { it.toTrack(connection) }, r.song.size >= page.size)
     }
@@ -203,7 +265,7 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         return StreamRequest.Http(client.signed(client.urls.coverArt(art.key, sizePx)))
     }
 
-    override suspend fun setLiked(id: ItemId, liked: Boolean) = call {
+    override suspend fun setLiked(id: ItemId, liked: Boolean) = call(id.connection) {
         val repo = repo(id.connection)
         val songs = if (id.kind == Kind.TRACK) listOf(id.key) else emptyList()
         val albums = if (id.kind == Kind.ALBUM) listOf(id.key) else emptyList()
@@ -211,17 +273,17 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         if (liked) repo.star(songs, albums, artists) else repo.unstar(songs, albums, artists)
     }
 
-    override suspend fun rate(id: ItemId, stars: Int) = call { repo(id.connection).setRating(id.key, stars) }
+    override suspend fun rate(id: ItemId, stars: Int) = call(id.connection) { repo(id.connection).setRating(id.key, stars) }
 
-    override suspend fun createPlaylist(connection: String, name: String, tracks: List<ItemId>): Collection? = call {
+    override suspend fun createPlaylist(connection: String, name: String, tracks: List<ItemId>): Collection? = call(connection) {
         repo(connection).createPlaylist(name, tracks.map { it.key })?.toCollection(connection)
     }
 
-    override suspend fun editPlaylist(id: ItemId, edit: PlaylistEdit) = call {
+    override suspend fun editPlaylist(id: ItemId, edit: PlaylistEdit) = call(id.connection) {
         val repo = repo(id.connection)
         when (edit) {
-            is PlaylistEdit.Add -> repo.updatePlaylist(id.key, add = edit.tracks.map { it.key })
-            is PlaylistEdit.Remove -> repo.updatePlaylist(id.key, removeIndexes = edit.positions)
+            is PlaylistEdit.Add -> repo.addToPlaylist(id.key, edit.tracks.map { it.key })
+            is PlaylistEdit.Remove -> repo.removeFromPlaylist(id.key, edit.positions)
             is PlaylistEdit.Replace -> {
                 val current = repo.playlist(id.key).entry.size
                 repo.replacePlaylistSongs(id.key, current, edit.tracks.map { it.key })
@@ -230,10 +292,52 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         }
     }
 
-    override suspend fun deletePlaylist(id: ItemId) = call { repo(id.connection).deletePlaylist(id.key) }
+    override suspend fun deletePlaylist(id: ItemId) = call(id.connection) { repo(id.connection).deletePlaylist(id.key) }
+
+    suspend fun createShare(connection: String, keys: List<String>, description: String): Share? =
+        call(connection) { repo(connection).createShare(keys, description) }
+
+    suspend fun song(connection: String, key: String): Track = call(connection) { repo(connection).song(key).toTrack(connection) }
+
+    suspend fun nowPlaying(connection: String): List<NowPlayingEntry> = call(connection) { repo(connection).nowPlaying() }
 
     override suspend fun statsSnapshot(connection: String): List<Track> {
-        val snapshot = snapshots.getOrPut(connection) { LibrarySnapshot(ctx.filesDir, repo(connection), connection) }
+        val client = client(connection)
+        val snapshot = snapshots.getOrPut(connection) {
+            LibrarySnapshot(ctx.filesDir, client.repo, connection, client.profile, metered = { isMetered() })
+        }
+        sweepOnce(connection)
         return snapshot.get()?.songs?.map { it.toTrack(connection) }.orEmpty()
+    }
+
+    private fun sweepOnce(current: String) {
+        val ids = ctx.connections.all.value.map { it.id }
+        if (current !in ids || !swept.compareAndSet(false, true)) return
+        ctx.scope.launch(Dispatchers.IO) { runCatching { LibrarySnapshot.deleteOrphans(ctx.filesDir, ids) } }
+    }
+
+    private fun isMetered(): Boolean = try {
+        (ctx.android.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.isActiveNetworkMetered == true
+    } catch (e: Exception) {
+        false
+    }
+
+    companion object {
+        private const val ARTISTS_MAX_AGE_MS = 10 * 60_000L
+        private const val EXTRA_TIMEOUT_MS = 3_000L
+
+        private val HOME_SHELVES = listOf(
+            Folders.RECENT to "Jump back in",
+            Folders.NEWEST to "Recently added",
+            Folders.FREQUENT to "Most played",
+            Folders.RANDOM to "Something different",
+        )
+
+        internal fun homeShelves(outcomes: List<Result<Shelf>>): List<Shelf> {
+            val failures = outcomes.mapNotNull { it.exceptionOrNull() }
+            failures.firstOrNull { it is SubsonicException && it.rejectsSignIn }?.let { throw it }
+            if (outcomes.isNotEmpty() && failures.size == outcomes.size) throw failures.first()
+            return outcomes.mapNotNull { it.getOrNull() }.filter { it.items.isNotEmpty() }
+        }
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
@@ -41,12 +42,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.dippd.rockbox.quarry.QuarryCore
 import app.dippd.rockbox.quarry.api.apiCall
+import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.api.DownloadRequest
 import app.dippd.rockbox.quarry.api.JobOut
 import app.dippd.rockbox.quarry.api.LibraryOut
 import app.dippd.rockbox.quarry.api.SearchResultOut
 import app.dippd.rockbox.sdk.ui.Tag
 import app.dippd.rockbox.quarry.quarry
+import app.dippd.rockbox.sdk.ui.songCount
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,7 +72,8 @@ data class DownloadSheetUi(
     val inLibrary: Boolean = false,
     val libraries: List<LibraryOut> = emptyList(),
     val libraryId: Int? = null,
-        val target: String = "library",
+    val librariesLoaded: Boolean = false,
+    val target: String = "library",
     val createPlaylist: Boolean = true,
     val busy: Boolean = false,
     val error: String? = null,
@@ -84,9 +88,20 @@ class DownloadSheetViewModel(private val container: QuarryCore, private val targ
 
     init {
         viewModelScope.launch {
-            if (container.me.value == null) container.refreshMe()
-            val writable = container.me.value?.libraries.orEmpty().filter { it.writable }
-            _ui.update { it.copy(libraries = writable, libraryId = writable.firstOrNull()?.id) }
+            container.me.collect { me ->
+                if (me == null) {
+                    container.refreshMe().onFailure { e -> _ui.update { it.copy(librariesLoaded = true, error = it.error ?: e.userMessage) } }
+                    return@collect
+                }
+                val writable = me.libraries.filter { it.writable }
+                _ui.update { ui ->
+                    ui.copy(
+                        libraries = writable,
+                        librariesLoaded = true,
+                        libraryId = ui.libraryId?.takeIf { id -> writable.any { it.id == id } } ?: writable.firstOrNull()?.id,
+                    )
+                }
+            }
         }
         if (target is DownloadTarget.FromShare) lookUpSharedLink(target.text)
     }
@@ -109,22 +124,27 @@ class DownloadSheetViewModel(private val container: QuarryCore, private val targ
             .onSuccess { r ->
                 val track = r.track
                 _ui.update {
-                    if (r.kind == "playlist") it.copy(title = r.title ?: "Playlist", subtitle = "${r.entries.size} tracks" + (r.uploader?.let { u -> " · $u" } ?: ""), isCollection = true)
-                    else it.copy(title = track?.title ?: r.title ?: "Track", subtitle = track?.artists?.joinToString(", ")?.ifBlank { null } ?: track?.uploader ?: r.uploader,
+                    if (r.kind == "playlist") it.copy(title = r.title ?: "Playlist", subtitle = listOfNotNull(songCount(r.entries.size), r.uploader).joinToString(" · "), isCollection = true)
+                    else it.copy(title = track?.title ?: r.title ?: "Song", subtitle = track?.artists?.joinToString(", ")?.ifBlank { null } ?: track?.uploader ?: r.uploader,
                         snippet = track?.snippet == true, inLibrary = track?.inLibrary?.isNotEmpty() == true)
                 }
             }
-            .onFailure { e -> _ui.update { it.copy(subtitle = text, error = "Couldn't look up the link (${e.message}). You can still try to download it.") } }
+            .onFailure { _ui.update { it.copy(subtitle = text, error = "Couldn't look up this link. You can still try downloading it.") } }
     }
 
     fun setTarget(t: String) = _ui.update { it.copy(target = t, error = null) }
     fun setLibrary(id: Int) = _ui.update { it.copy(libraryId = id) }
     fun setCreatePlaylist(v: Boolean) = _ui.update { it.copy(createPlaylist = v) }
+    fun storageDenied() = _ui.update { it.copy(error = "Allow storage access to save to this phone.") }
 
     fun submit() {
         val ui = _ui.value
+        if (container.features.value?.downloadsEnabled == false) {
+            _ui.update { it.copy(error = DOWNLOADS_OFF) }
+            return
+        }
         if (ui.target == "library" && ui.libraryId == null) {
-            _ui.update { it.copy(error = "You have no writable library. Ask an admin, or download to this phone.") }
+            _ui.update { it.copy(error = "No library you can add to. Ask an admin or save to this phone.") }
             return
         }
         val url = when (target) {
@@ -142,10 +162,10 @@ class DownloadSheetViewModel(private val container: QuarryCore, private val targ
         viewModelScope.launch {
             apiCall { container.musicApi.createDownload(request) }
                 .onSuccess { job ->
-                    if (job.target == "device") container.deviceDownloads.watch(job.id)
+                    if (job.target == "device") container.deviceDownloads.watch(job)
                     _done.value = job
                 }
-                .onFailure { e -> _ui.update { it.copy(busy = false, error = e.message) } }
+                .onFailure { e -> _ui.update { it.copy(busy = false, error = e.userMessage) } }
         }
     }
 }
@@ -157,17 +177,19 @@ fun DownloadSheet(target: DownloadTarget, key: String, onDismiss: () -> Unit, on
     val vm: DownloadSheetViewModel = viewModel(key = key) { DownloadSheetViewModel(container, target) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val done by vm.done.collectAsStateWithLifecycle()
-    LaunchedEffect(done) { done?.let(onQueued) }
+    val features by container.features.collectAsStateWithLifecycle()
+    val allowed = features?.downloadsEnabled != false
+    LaunchedEffect(done) { done?.let { onQueued(it) } }
 
     val context = LocalContext.current
     val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.submit() }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.submit() else vm.storageDenied() }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(ui.title, style = MaterialTheme.typography.titleLarge)
-            ui.subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 3) }
+            Text(ui.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            ui.subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             if (ui.inLibrary) Tag("In library", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
             if (ui.snippet) {
                 androidx.compose.material3.Surface(
@@ -179,8 +201,7 @@ fun DownloadSheet(target: DownloadTarget, key: String, onDismiss: () -> Unit, on
                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(androidx.compose.material.icons.Icons.Default.Info, contentDescription = null)
                         Text(
-                            "SoundCloud Go+ track: only a 30-second clip is available. Downloading it fails unless an admin " +
-                                "adds a SoundCloud login (Admin → Cookies) or allows clips.",
+                            "Only a 30-second clip is available. An admin can add a SoundCloud login.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -188,22 +209,23 @@ fun DownloadSheet(target: DownloadTarget, key: String, onDismiss: () -> Unit, on
             }
 
             Text("Save to", style = MaterialTheme.typography.titleSmall)
-            TargetOption("Server library (shows up in Navidrome)", selected = ui.target == "library") { vm.setTarget("library") }
-            TargetOption("This phone (Music/Rockbox)", selected = ui.target == "device") { vm.setTarget("device") }
+            TargetOption("Server library", selected = ui.target == "library") { vm.setTarget("library") }
+            TargetOption("This phone", selected = ui.target == "device") { vm.setTarget("device") }
 
-            if (ui.target == "library") LibraryPicker(ui.libraries, ui.libraryId, { vm.setLibrary(it) })
+            if (ui.target == "library") LibraryPicker(ui.libraries, ui.libraryId, ui.librariesLoaded, { vm.setLibrary(it) })
             if (ui.isCollection && ui.target == "library") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Also create a Navidrome playlist", Modifier.weight(1f))
+                    Text("Also make a playlist", Modifier.weight(1f))
                     Switch(checked = ui.createPlaylist, onCheckedChange = { vm.setCreatePlaylist(it) })
                 }
             }
-            if (ui.isCollection) Text("Playlist tracks download one at a time, about 20 s apart.", style = MaterialTheme.typography.bodySmall)
+            if (ui.isCollection) Text("Songs download one at a time.", style = MaterialTheme.typography.bodySmall)
 
-            ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            val error = ui.error ?: DOWNLOADS_OFF.takeIf { !allowed }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             Button(
                 onClick = { if (ui.target == "device" && needsPermission) permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else vm.submit() },
-                enabled = !ui.busy,
+                enabled = !ui.busy && allowed,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             ) { Text(if (ui.busy) "Queueing…" else "Download") }
         }
@@ -214,22 +236,30 @@ fun DownloadSheet(target: DownloadTarget, key: String, onDismiss: () -> Unit, on
 private fun TargetOption(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().selectable(selected = selected, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = selected, onClick = onClick)
-        Text(label)
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun LibraryPicker(libraries: List<LibraryOut>, selectedId: Int?, onSelect: (Int) -> Unit) {
+private fun LibraryPicker(libraries: List<LibraryOut>, selectedId: Int?, loaded: Boolean, onSelect: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val selected = libraries.firstOrNull { it.id == selectedId }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Library:", Modifier.padding(end = 8.dp))
         OutlinedButton(onClick = { open = true }, enabled = libraries.isNotEmpty()) {
-            Text(selected?.name ?: if (libraries.isEmpty()) "No writable library" else "Choose")
+            Text(
+                selected?.name ?: when {
+                    !loaded -> "Loading…"
+                    libraries.isEmpty() -> "None available"
+                    else -> "Choose"
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             libraries.forEach { lib ->
-                DropdownMenuItem(text = { Text(lib.name) }, onClick = { onSelect(lib.id); open = false })
+                DropdownMenuItem(text = { Text(lib.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = { onSelect(lib.id); open = false })
             }
         }
     }

@@ -6,6 +6,7 @@ import app.dippd.rockbox.sdk.Ref
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.TrackStats
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SongListTest {
@@ -83,5 +84,27 @@ class SongListTest {
         assertEquals(listOf("2", "4", "3", "1"), keys(SongList.view(songs, SongSort.TITLE, false)))
         assertEquals(listOf("1", "2", "3", "4"), keys(songs))
         assertEquals(ListView(), ListView(null, false))
+    }
+
+    @Test
+    fun indexedSortingMatchesPlainSorting() {
+        val index = SongIndex()
+        for (sort in SongSort.entries) {
+            for (reversed in listOf(false, true)) {
+                assertEquals(keys(SongList.sorted(songs, sort, reversed)), keys(SongList.applyKeys(index.keys(songs), "", sort, reversed)))
+            }
+        }
+        assertEquals(listOf("4", "1"), keys(SongList.applyKeys(index.keys(songs), "beatles", SongSort.TITLE, false)))
+    }
+
+    @Test
+    fun indexReusesKeysForTheSameSongs() {
+        val index = SongIndex()
+        val first = index.keys(songs)
+        val again = index.keys(songs + song("5", "New", "Someone"))
+        for (i in songs.indices) assertTrue(first[i] === again[i])
+        assertEquals("new", again.last().title)
+        val copy = songs.map { it.copy() }
+        assertTrue(index.keys(copy).zip(again).none { (a, b) -> a === b })
     }
 }

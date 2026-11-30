@@ -5,8 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -24,8 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.Icon
+
 @Composable
 fun SettingsHeader(text: String) {
     Text(
@@ -42,7 +47,7 @@ fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, summ
         headlineContent = { Text(title) },
         supportingContent = summary?.let { { Text(it) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
-        modifier = Modifier.selectable(selected = checked, enabled = enabled, role = Role.Switch) { onChange(!checked) },
+        modifier = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = { onChange(it) }),
     )
 }
 
@@ -61,7 +66,7 @@ fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, en
     var open by remember { mutableStateOf(false) }
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(options.firstOrNull { it.first == selected }?.second ?: selected.toString()) },
+        supportingContent = { Text(options.firstOrNull { it.first == selected }?.second ?: "Custom", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         modifier = Modifier.clickable(enabled = enabled) { open = true },
     )
     if (open) {
@@ -69,7 +74,7 @@ fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, en
             onDismissRequest = { open = false },
             title = { Text(title) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     options.forEach { (value, label) ->
                         Row(
                             Modifier.fillMaxWidth().selectable(selected = value == selected, role = Role.RadioButton) {
@@ -109,5 +114,5 @@ fun SliderRow(title: String, value: Int, range: IntRange, label: (Int) -> String
     )
 }
 
-val BITRATES = listOf(0 to "Original (no transcoding)", 320 to "320 kbps", 256 to "256 kbps", 192 to "192 kbps",
+val BITRATES = listOf(0 to "Original", 320 to "320 kbps", 256 to "256 kbps", 192 to "192 kbps",
     128 to "128 kbps", 96 to "96 kbps", 64 to "64 kbps")

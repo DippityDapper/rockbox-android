@@ -92,7 +92,7 @@ enum class TabArea { SEARCH, LIBRARY }
 
 **Search tabs** sit next to "Library" on the Search screen. `scope.searchQuery` holds what the person typed. Collect it, and wait a moment (around 300 ms) before searching, so you don't search on every key press. Search tabs are hidden while Rockbox is offline. If all you return is a list of results, register a [`SearchProvider`](extensions.md#search-providers-and-acquirers) instead, and Rockbox draws the tab for you.
 
-**Library tabs** sit after the active source's tabs and before "Downloaded" and "On this device".
+**Library tabs** sit after the active source's tabs and before "Downloaded" and "Local files".
 
 ## SettingsPage
 

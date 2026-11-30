@@ -4,6 +4,7 @@ import android.util.Log
 import app.dippd.rockbox.quarry.api.normalizeBaseUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -15,7 +16,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
@@ -38,9 +41,12 @@ sealed interface StreamItem {
     data class Disconnected(val reason: String?, val retryInMs: Long) : StreamItem
 }
 
+data class EventTarget(val baseUrl: String, val session: String)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class EventStream(
     client: OkHttpClient,
-    private val baseUrl: () -> String?,
+    target: Flow<EventTarget?>,
     private val json: Json,
     scope: CoroutineScope,
 ) {
@@ -53,19 +59,18 @@ class EventStream(
 
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
-    val items: SharedFlow<StreamItem> = reconnectingStream()
+    val items: SharedFlow<StreamItem> = target
+        .distinctUntilChanged()
+        .flatMapLatest { t -> if (t == null) paused() else reconnectingStream(t.baseUrl) }
         .shareIn(scope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000), replay = 0)
 
-        val events: Flow<ServerEvent> = items.filterIsInstance<StreamItem.Event>().map { it.event }
+    val events: Flow<ServerEvent> = items.filterIsInstance<StreamItem.Event>().map { it.event }
 
-    private fun reconnectingStream(): Flow<StreamItem> = flow {
+    private fun paused(): Flow<StreamItem> = flow { _connected.value = false }
+
+    private fun reconnectingStream(base: String): Flow<StreamItem> = flow {
         var attempt = 0
         while (true) {
-            val base = baseUrl()
-            if (base == null) {
-                delay(2_000)
-                continue
-            }
             var reason: String? = null
             try {
                 connectOnce(base).collect { item ->

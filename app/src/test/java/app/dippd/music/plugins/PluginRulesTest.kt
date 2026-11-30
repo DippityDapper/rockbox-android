@@ -37,4 +37,40 @@ class PluginRulesTest {
         assertTrue(PluginClassLoader.isHostInternal("app.dippd.music.AppContainer"))
         assertFalse(PluginClassLoader.isHostInternal("app.dippd.musicplugin.X"))
     }
+
+    @Test
+    fun `missing requirements drop everything that depends on them`() {
+        val loaded = mapOf(
+            "quarry" to setOf("navidrome"),
+            "quarry-downloads" to setOf("quarry"),
+            "quarry-social" to setOf("quarry", "quarry-downloads"),
+            "mixes" to emptySet(),
+        )
+        val unmet = PluginRules.unmetRequirements(loaded)
+        assertEquals(setOf("quarry", "quarry-downloads", "quarry-social"), unmet.keys)
+        assertEquals(listOf("navidrome"), unmet["quarry"])
+        assertEquals(listOf("quarry"), unmet["quarry-downloads"])
+        assertEquals(listOf("quarry", "quarry-downloads"), unmet["quarry-social"])
+    }
+
+    @Test
+    fun `nothing is dropped when every requirement is loaded`() {
+        val loaded = mapOf("navidrome" to emptySet(), "quarry" to setOf("navidrome"), "quarry-downloads" to setOf("quarry"))
+        assertTrue(PluginRules.unmetRequirements(loaded).isEmpty())
+    }
+
+    @Test
+    fun `waiting plugins come back once their requirements are on`() {
+        val waiting = mapOf("quarry" to setOf("navidrome"), "quarry-downloads" to setOf("quarry"))
+        assertEquals(setOf("quarry"), PluginRules.readyToReturn(waiting, setOf("navidrome", "mixes")))
+        assertEquals(setOf("quarry", "quarry-downloads"), PluginRules.readyToReturn(waiting, setOf("navidrome", "quarry")))
+        assertTrue(PluginRules.readyToReturn(waiting, setOf("mixes")).isEmpty())
+    }
+
+    @Test
+    fun `needs text names the plugins`() {
+        assertEquals("Needs the Navidrome plugin.", PluginRules.needsText(listOf("Navidrome")))
+        assertEquals("Needs the Navidrome and Quarry plugins.", PluginRules.needsText(listOf("Navidrome", "Quarry")))
+        assertEquals("Needs the A, B and C plugins.", PluginRules.needsText(listOf("A", "B", "C")))
+    }
 }

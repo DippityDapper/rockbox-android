@@ -6,10 +6,12 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
 import app.dippd.rockbox.navidrome.api.Song
+import app.dippd.rockbox.navidrome.api.SubsonicException
 import app.dippd.rockbox.sdk.Collection
 import app.dippd.rockbox.sdk.Connection
 import app.dippd.rockbox.sdk.ConnectionDraft
 import app.dippd.rockbox.sdk.ConnectionType
+import app.dippd.rockbox.sdk.HostUi
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Kind
 import app.dippd.rockbox.sdk.Lyrics
@@ -26,15 +28,20 @@ import app.dippd.rockbox.sdk.Registry
 import app.dippd.rockbox.sdk.SetupScope
 import app.dippd.rockbox.sdk.Slot
 import app.dippd.rockbox.sdk.Track
+import app.dippd.rockbox.sdk.ui.friendlyMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import retrofit2.HttpException
+import java.io.IOException
 
 class NavidromePlugin : Plugin {
     override val info = PluginInfo(
         id = "navidrome",
         name = "Navidrome",
-        summary = "Your Navidrome or Subsonic server: browse, stream, download, likes, playlists and scrobbling.",
+        summary = "Stream and download from your Navidrome or Subsonic server.",
         version = "1.0",
         usesNetwork = true,
     )
@@ -64,12 +71,20 @@ class NavidromePlugin : Plugin {
         registry.slot(Slot.HomeSection(id = "listening-now", title = "Listening now", order = 10) { scope -> ListeningNow(ctx, source, scope) })
     }
 
-    private suspend fun share(ui: app.dippd.rockbox.sdk.HostUi, ids: List<ItemId>, title: String) {
+    private suspend fun share(ui: HostUi, ids: List<ItemId>, title: String) {
         val connection = ids.firstOrNull()?.connection ?: return
-        val share = runCatching { source.client(connection).repo.createShare(ids.map { it.key }, title) }.getOrElse {
-            ui.showMessage("Couldn't make a link: ${it.message}. Sharing must be turned on in Navidrome.")
+        val share = try {
+            source.createShare(connection, ids.map { it.key }, title)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ui.showMessage(shareFailure(e))
             return
-        } ?: return
+        }
+        if (share == null) {
+            ui.showMessage(SHARING_OFF)
+            return
+        }
         val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, share.url)
         ctx.android.startActivity(Intent.createChooser(intent, "Share link").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -121,7 +136,7 @@ class NavidromePlugin : Plugin {
         override fun Setup(scope: SetupScope) = NavidromeSetup(ctx, scope) { source.forget(it) }
 
         override suspend fun onRemoved(connection: Connection) {
-            source.forget(connection.id)
+            source.removed(connection.id)
             ctx.connections.setSecrets(connection.id, emptyMap())
         }
     }
@@ -133,7 +148,12 @@ class NavidromePlugin : Plugin {
         override fun accepts(track: Track) = track.id.source == SOURCE
 
         override suspend fun lyrics(track: Track): Lyrics? {
-            val found = source.client(track.id.connection).repo.lyrics(track.toSong()) ?: return null
+            val client = try {
+                source.client(track.id.connection)
+            } catch (e: Exception) {
+                throw IOException(e.message, e)
+            }
+            val found = client.repo.lyrics(track.toSong()) ?: return null
             return Lyrics(found.lang, found.synced, found.line.map { LyricLine(it.start, it.value) }, found.offset)
         }
     }
@@ -159,7 +179,7 @@ class NavidromePlugin : Plugin {
 
     private inner class Scrobbler : PlayListener {
         override val id = "navidrome.scrobble"
-        override val label = "Scrobble to Navidrome"
+        override val label = "Send plays to Navidrome"
 
         override suspend fun onStarted(play: PlayInfo) {
             if (play.track.id.source != SOURCE) return
@@ -168,13 +188,32 @@ class NavidromePlugin : Plugin {
 
         override suspend fun onCounted(play: PlayInfo): Boolean {
             if (play.track.id.source != SOURCE) return true
-            return runCatching {
+            return try {
                 source.client(play.track.id.connection).repo.scrobble(play.track.id.key, submission = true, timeMs = play.startedAt)
-            }.isSuccess
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                !retryPlayLater(e)
+            }
         }
     }
 
     companion object {
+        private const val SHARING_OFF = "Couldn't make a link. Turn on sharing in Navidrome."
+
+        internal fun shareFailure(e: Throwable): String = when (e) {
+            is SubsonicException -> SHARING_OFF
+            else -> e.friendlyMessage()
+        }
+
+        internal fun retryPlayLater(e: Throwable): Boolean = when (e) {
+            is IOException -> true
+            is SerializationException -> true
+            is HttpException -> e.code() >= 500 || e.code() == 408 || e.code() == 429
+            else -> false
+        }
+
         fun config(url: String, username: String): JsonObject {
             val host = url.substringAfter("://").trimEnd('/')
             return JsonObject(mapOf("url" to JsonPrimitive(url), "username" to JsonPrimitive(username), "summary" to JsonPrimitive("$username · $host")))

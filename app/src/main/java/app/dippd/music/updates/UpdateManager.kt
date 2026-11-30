@@ -51,6 +51,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import app.dippd.music.ui.common.shortMessage
 
 enum class UpdateKind { APP, PLUGIN }
 
@@ -195,7 +196,7 @@ class UpdateManager(
                     val asset = release.asset(source.asset, github.allowHttp)
                     val newer = asset != null && !release.draft && !release.prerelease && Versions.isNewer(release.version, t.version)
                     store.setLatest(t.packageName, if (newer && asset != null) Latest(release.version, asset.url, asset.size, release.body.orEmpty(), release.page) else null)
-                }.onFailure { problem = it.message ?: "Couldn't check for updates" }
+                }.onFailure { problem = it.shortMessage("Couldn't check for updates") }
             }
             store.lastChecked = System.currentTimeMillis()
             store.lastError = problem
@@ -220,9 +221,9 @@ class UpdateManager(
         if (System.currentTimeMillis() - store.lastChecked > RECHECK_MS) check(installAfter = false)
         if (!ApkInstaller.canInstall(app)) return
         fun due() = state.value.available.filter { it.auto && !it.busy && !it.needsTap }
+        val self = due().firstOrNull { it.kind == UpdateKind.APP }
+        if (self != null && install(self.packageName, waitForYou = inForeground())) return
         due().filter { it.kind == UpdateKind.PLUGIN }.forEach { install(it.packageName, waitForYou = inForeground()) }
-        val self = due().firstOrNull { it.kind == UpdateKind.APP } ?: return
-        install(self.packageName, waitForYou = inForeground())
     }
 
     fun confirm(packageName: String): Boolean {
@@ -323,6 +324,9 @@ class UpdateManager(
             setPhase(packageName, UpdatePhase.Downloading(null))
             download(latest.url, file) { setPhase(packageName, UpdatePhase.Downloading(it)) }
             ApkInstaller.problemWith(app, file, packageName)?.let { throw IOException(it) }
+            if (item.kind == UpdateKind.PLUGIN && ApkInstaller.needsNewerSdk(app, file)) {
+                throw IOException("Needs a newer ${BuildConfig.APP_NAME}. Update ${BuildConfig.APP_NAME} first.")
+            }
             setPhase(packageName, UpdatePhase.Installing)
             val result = CompletableDeferred<Int>()
             results[packageName] = result
@@ -344,7 +348,7 @@ class UpdateManager(
         } catch (e: Exception) {
             if (item.kind == UpdateKind.APP) store.takeSelfUpdate()?.let { if (it.resume) resumePlayback() }
             results.remove(packageName)
-            setPhase(packageName, UpdatePhase.Failed(e.message ?: "The update failed"))
+            setPhase(packageName, UpdatePhase.Failed(e.shortMessage("The update failed")))
             false
         } finally {
             file.delete()
@@ -405,7 +409,7 @@ class UpdateManager(
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val version = item?.latest?.version?.let { " $it" }.orEmpty()
-        Notifications.showUpdate(app, Notifications.updateId(packageName), "Update $name$version", "Tap to finish installing the update.", open)
+        Notifications.showUpdate(app, Notifications.updateId(packageName), "Update $name$version", "Tap to finish installing.", open)
     }
 
     private fun inScreen(confirm: Intent): Intent = Intent(confirm).apply { flags = flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv() }
@@ -435,7 +439,7 @@ class UpdateManager(
             val source = UpdateSource.fromMeta(info.metaData)
             val devBuild = !BuildConfig.UPDATES_FROM_GITHUB && entries.firstOrNull { it.packageName == pkg }?.fingerprint == host.hostFingerprint
             val blocked = when {
-                source == null -> "It doesn't say where its updates come from. Update it the way you installed it."
+                source == null -> "Updates outside ${BuildConfig.APP_NAME}"
                 devBuild -> "This is a development build, like ${BuildConfig.APP_NAME} here, so it's updated from Android Studio, not from GitHub."
                 else -> null
             }

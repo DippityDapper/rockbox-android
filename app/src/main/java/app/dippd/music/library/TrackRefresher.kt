@@ -7,12 +7,14 @@ import app.dippd.rockbox.sdk.NotFoundException
 import app.dippd.rockbox.sdk.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicInteger
 
 class TrackRefresher(private val library: LibraryService, private val db: AppDatabase) {
@@ -35,7 +37,10 @@ class TrackRefresher(private val library: LibraryService, private val db: AppDat
                 async {
                     gate.withPermit {
                         val fresh = try {
-                            library.item(old.id) as? Track
+                            withTimeout(ITEM_TIMEOUT_MS) { library.item(old.id) } as? Track
+                        } catch (e: TimeoutCancellationException) {
+                            unreachable.incrementAndGet()
+                            null
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: NotFoundException) {
@@ -80,5 +85,6 @@ class TrackRefresher(private val library: LibraryService, private val db: AppDat
 
     companion object {
         private const val PARALLEL = 4
+        private const val ITEM_TIMEOUT_MS = 30_000L
     }
 }

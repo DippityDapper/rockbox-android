@@ -38,6 +38,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.rockbox.quarry.api.apiCall
+import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.api.FeaturesPatch
 import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.rockbox.sdk.ui.ChoiceRow
@@ -63,26 +65,27 @@ fun ServerFeaturesScreen(onBack: () -> Unit, onProviders: () -> Unit) {
     val scope = rememberCoroutineScope()
     val showMessage = LocalShowMessage.current
     val features by container.features.collectAsStateWithLifecycle()
+    val failed by container.meFailed.collectAsStateWithLifecycle()
     val admin = container.isAdmin
-    LaunchedEffect(Unit) { container.refreshMe() }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) { container.refreshMe() }
 
     fun patch(p: FeaturesPatch) = scope.launch {
         apiCall { container.musicApi.putFeatures(p) }
             .onSuccess { container.features.value = it }
-            .onFailure { showMessage(UiMessage(it.message ?: "Couldn't change it")) }
+            .onFailure { showMessage(UiMessage(it.userMessage)) }
     }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Server features") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         val f = features
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             if (f == null) {
-                Text("Loading…", Modifier.padding(16.dp))
+                LoadNote(failed = failed) { attempt++ }
                 return@Column
             }
             Text(
-                (if (admin) "These apply to everyone using this server." else "This is what the server allows for everyone. Only admins can change it.") +
-                    " Things that ask outside services about your music are off unless turned on here." +
-                    " To turn something off on just this phone, use Settings › Quarry › On this phone.",
+                (if (admin) "Applies to everyone on this server." else "Set by your server's admin.") +
+                    " To change only this phone, use Settings › Quarry.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
@@ -90,32 +93,38 @@ fun ServerFeaturesScreen(onBack: () -> Unit, onProviders: () -> Unit) {
             ServerRow("Downloads", f.downloadsEnabled, { patch(FeaturesPatch(downloadsEnabled = it)) }, "Search and download into your library", admin)
             LinkRow(
                 "Search providers",
-                "${f.sourcesEnabled.size} of ${f.sourcesAvailable.size} on: " +
-                    f.sourcesEnabled.joinToString { providerName(it) }.ifEmpty { "none" },
+                "${f.sourcesEnabled.size} of ${f.sourcesAvailable.size} on" +
+                    (f.sourcesEnabled.joinToString { providerName(it) }.ifEmpty { null }?.let { ": $it" } ?: ""),
                 Icons.Default.Search,
                 onProviders,
             )
             ServerRow("Uploads", f.uploadsEnabled, { patch(FeaturesPatch(uploadsEnabled = it)) }, "Upload files from a phone", admin)
 
-            SettingsHeader("Tags of new downloads")
-            val cleanup = listOf("off" to "Off: keep what the site says", "basic" to "Basic: clean up titles (local rules)", "full" to "Full: also look up album, year and track number")
+            SettingsHeader("Tags for new downloads")
+            val cleanup = listOf("off" to "Off", "basic" to "Basic: tidy titles", "full" to "Full: also find album, year and track")
             if (admin) {
                 ChoiceRow("Tag cleanup", cleanup, f.tagCleanup) { patch(FeaturesPatch(tagCleanup = it)) }
             } else {
-                ListItem(headlineContent = { Text("Tag cleanup") }, supportingContent = { Text(cleanup.firstOrNull { it.first == f.tagCleanup }?.second ?: f.tagCleanup) })
+                ListItem(headlineContent = { Text("Tag cleanup") }, supportingContent = { Text(cleanup.firstOrNull { it.first == f.tagCleanup }?.second ?: readable(f.tagCleanup)) })
             }
             ServerRow("YouTube Music lookups", f.catalogLookups, { patch(FeaturesPatch(catalogLookups = it)) },
-                "Album, year, track number and cover for \"Full\" cleanup and fixes. Sends song titles to YouTube Music.", admin)
-            ServerRow("Fixes inbox", f.fixesEnabled, { patch(FeaturesPatch(fixesEnabled = it)) }, "Suggested tag fixes you review before anything changes", admin)
+                "Finds album details for Full cleanup and fixes. Sends titles to YouTube Music.", admin)
+            ServerRow("Fixes", f.fixesEnabled, { patch(FeaturesPatch(fixesEnabled = it)) }, "Review tag fixes before they're applied", admin)
             ListItem(
                 headlineContent = { Text("AI help") },
-                supportingContent = { Text(if (f.aiMode == "off") "Off (set up in Admin → AI)" else "On: ${f.aiMode.replace('_', ' ')}") },
+                supportingContent = { Text(if (f.aiMode == "off") "Off (set up in Admin › AI)" else "On: ${aiModeLabel(f.aiMode)}") },
             )
 
             SettingsHeader("Online extras")
             ServerRow("Lyrics from LRCLIB", f.lyricsFetch, { patch(FeaturesPatch(lyricsFetch = it)) }, "For songs without lyrics. Sends titles to lrclib.net.", admin)
             ServerRow("Discovery", f.discoveryEnabled, { patch(FeaturesPatch(discoveryEnabled = it)) }, "Radio, mixes and new releases using YouTube Music", admin)
-            Text("Quarry ${f.version}" + (if (f.serverName != "Quarry" && f.serverName.isNotBlank()) " · ${f.serverName}" else ""), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
+            Text(
+                "Quarry ${f.version}" + (if (f.serverName != "Quarry" && f.serverName.isNotBlank()) " · ${f.serverName}" else ""),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(16.dp),
+            )
         }
     }
 }

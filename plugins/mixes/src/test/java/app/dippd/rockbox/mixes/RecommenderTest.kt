@@ -67,11 +67,11 @@ class RecommenderTest {
     }
 
     @Test
-    fun `no history yet gives a general mix and says so`() {
+    fun `no history yet gives a general mix`() {
         val fresh = Taste.build(library.map { it.copy(stats = it.stats.copy(plays = 0, lastPlayed = null, liked = false, rating = null)) }, emptyMap(), now, Random(1))
         assertFalse(fresh.personal)
         assertEquals(listOf("for_you"), fresh.mixes.map { it.id })
-        assertTrue(fresh.mixes.first().basis.contains("learns"))
+        assertEquals("New and random picks", fresh.mixes.first().basis)
     }
 
     @Test
@@ -86,5 +86,29 @@ class RecommenderTest {
         val songs = mix("for_you").songs
         val repeats = songs.zipWithNext().count { (a, b) -> a.artists.first().name == b.artists.first().name }
         assertTrue("repeats: $repeats", repeats < songs.size / 3)
+    }
+
+    @Test
+    fun `liked mix adds songs by the same artists without repeating liked ones`() {
+        val big = buildList {
+            repeat(30_000) { i ->
+                val artist = "Artist ${i % 600}"
+                add(song("x$i", artist, "Genre ${i % 40}", plays = if (i % 7 == 0) 2 else 0, playedDaysAgo = if (i % 7 == 0) 20 else null,
+                    starred = i % 30 == 0, rating = if (i % 97 == 0) 5 else null))
+            }
+        }
+        val liked = Taste.build(big, emptyMap(), now, Random(7)).mixes.first { it.id == "liked" }.songs
+        val lovedIds = big.filter { it.stats.liked == true || (it.stats.rating ?: 0) >= 4 }.map { it.id }.toSet()
+        val lovedArtists = big.filter { it.id in lovedIds }.map { it.artists.first().name }.toSet()
+        val extras = liked.filter { it.id !in lovedIds }
+        assertTrue(extras.isNotEmpty())
+        assertTrue(extras.all { it.artists.first().name in lovedArtists })
+        assertEquals(liked.size, liked.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun `descriptions stay short`() {
+        recs.mixes.forEach { assertTrue("${it.id}: ${it.subtitle}", it.subtitle.length <= 60) }
+        assertEquals("Unplayed songs by your favorite artists", mix("deep_cuts").subtitle)
     }
 }

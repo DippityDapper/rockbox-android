@@ -40,9 +40,9 @@ val PluginEntry.statusText: String?
         PluginStatus.ON -> null
         PluginStatus.OFF -> "Off"
         PluginStatus.UNTRUSTED -> "Not trusted yet"
-        PluginStatus.NEEDS_UPDATE -> "Can't load"
+        PluginStatus.NEEDS_UPDATE -> "Needs an update"
         PluginStatus.CRASHED -> "Turned off after crashing"
-        PluginStatus.FAILED -> "Problem"
+        PluginStatus.FAILED -> "Not working"
         PluginStatus.SAFE_MODE -> "Off in safe mode"
         PluginStatus.MISSING_REQUIREMENT -> "Needs another plugin"
     }
@@ -65,7 +65,7 @@ fun PluginsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                     ) {
                         Column(Modifier.padding(16.dp)) {
                             Text("Safe mode", style = MaterialTheme.typography.titleMedium)
-                            Text("Plugins from other apps are off. Built-in plugins still work.")
+                            Text("Installed plugins are off. Built-in ones still work.")
                             TextButton(onClick = { host.setSafeMode(false) }) { Text("Leave safe mode") }
                         }
                     }
@@ -77,7 +77,7 @@ fun PluginsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             if (installed.isEmpty()) {
                 item {
                     Text(
-                        "No plugin apps installed. Plugins are separate apps: install one and it shows up here.",
+                        "No plugins installed yet.",
                         Modifier.padding(horizontal = 16.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -85,7 +85,7 @@ fun PluginsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             }
             items(installed, key = { it.routeId }) { entry ->
                 val update = updates.item(entry.packageName)?.latest?.takeIf { updates.item(entry.packageName)?.canUpdate == true }
-                PluginRow(entry, update?.let { "Update available: ${it.version}" }) { onOpen(entry.routeId) }
+                PluginRow(entry, update?.let { "${it.version} available" }) { onOpen(entry.routeId) }
             }
             if (builtIn.isNotEmpty()) {
                 item { SectionTitle("Built in") }

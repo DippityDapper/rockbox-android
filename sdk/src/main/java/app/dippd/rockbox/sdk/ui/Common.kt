@@ -29,9 +29,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import app.dippd.rockbox.sdk.Artwork
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
@@ -59,11 +62,18 @@ fun ArtworkImage(
     artwork: Artwork?,
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
-    pixels: Int = 300,
+    pixels: Int = artworkPixels(size),
     shape: Shape = RoundedCornerShape(6.dp),
 ) {
     val model = artwork?.let { LocalArtworkModels.current.model(it, pixels) }
     ImageBox(model, modifier, size, shape)
+}
+
+@Composable
+private fun artworkPixels(size: Dp): Int {
+    if (!size.isSpecified) return 600
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    return ((px + 99) / 100 * 100).coerceIn(300, 1200)
 }
 
 @Composable
@@ -104,7 +114,7 @@ fun ErrorBox(message: String, modifier: Modifier = Modifier, onRetry: (() -> Uni
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+        Text(message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
         if (onRetry != null) TextButton(onClick = onRetry) { Text("Try again") }
     }
 }
@@ -170,10 +180,52 @@ fun formatTime(unixSeconds: Double?): String =
     unixSeconds?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date((it * 1000).toLong())) }.orEmpty()
 
 fun JsonElement?.display(): String = when (this) {
-    null, JsonNull -> "(empty)"
-    is JsonPrimitive -> content.ifEmpty { "(empty)" }
-    is JsonArray -> joinToString(", ") { it.display() }.ifEmpty { "(empty)" }
-    is JsonObject -> entries.joinToString(", ") { "${it.key}: ${it.value.display()}" }
+    null, JsonNull -> "Empty"
+    is JsonPrimitive -> content.ifEmpty { "Empty" }
+    is JsonArray -> joinToString(", ") { it.display() }.ifEmpty { "Empty" }
+    is JsonObject -> entries.joinToString(", ") { "${fieldLabel(it.key)}: ${it.value.display()}" }.ifEmpty { "Empty" }
+}
+
+private val FIELD_LABELS = mapOf(
+    "title" to "Title",
+    "artist" to "Artist",
+    "artists" to "Artists",
+    "album" to "Album",
+    "albumartist" to "Album artist",
+    "albumartists" to "Album artists",
+    "genre" to "Genre",
+    "date" to "Year",
+    "year" to "Year",
+    "originaldate" to "Original year",
+    "tracknumber" to "Track",
+    "track" to "Track",
+    "tracktotal" to "Track total",
+    "totaltracks" to "Track total",
+    "discnumber" to "Disc",
+    "disc" to "Disc",
+    "disctotal" to "Disc total",
+    "totaldiscs" to "Disc total",
+    "composer" to "Composer",
+    "comment" to "Comment",
+    "lyrics" to "Lyrics",
+    "bpm" to "BPM",
+    "isrc" to "ISRC",
+    "label" to "Label",
+    "compilation" to "Compilation",
+)
+
+fun fieldLabel(key: String): String {
+    val plain = key.trim().lowercase(Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "")
+    FIELD_LABELS[plain]?.let { return it }
+    val words = key.trim()
+        .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+        .replace('_', ' ')
+        .replace('-', ' ')
+        .lowercase(Locale.ROOT)
+        .split(' ')
+        .filter { it.isNotBlank() }
+    if (words.isEmpty()) return key
+    return words.joinToString(" ").replaceFirstChar { it.titlecase(Locale.ROOT) }
 }
 
 fun songCount(n: Int): String = if (n == 1) "1 song" else "$n songs"

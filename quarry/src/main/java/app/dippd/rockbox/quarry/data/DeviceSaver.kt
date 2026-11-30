@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import app.dippd.rockbox.quarry.api.LocalFileException
 import app.dippd.rockbox.quarry.api.parseApiError
 import app.dippd.rockbox.quarry.api.JobOut
 import app.dippd.rockbox.quarry.api.MusicApi
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 
 class DeviceSaver(private val context: Context) {
     suspend fun save(api: MusicApi, job: JobOut): String = withContext(Dispatchers.IO) {
@@ -21,21 +23,21 @@ class DeviceSaver(private val context: Context) {
         if (!response.isSuccessful) {
             throw parseApiError(response.code(), response.errorBody()?.string())
         }
-        val body = response.body() ?: throw IOException("empty response")
+        val body = response.body() ?: throw IOException("Empty response")
         val name = fileNameFrom(response.headers()["Content-Disposition"]) ?: job.fileName ?: "${job.title ?: job.id}.m4a"
         val mime = body.contentType()?.let { "${it.type}/${it.subtype}" } ?: "audio/mpeg"
 
         body.use {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                saveWithMediaStore(name, mime, job) { out -> body.byteStream().copyTo(out) }
+                saveWithMediaStore(name, mime, job) { out -> body.byteStream().copyTo(LocalWrites(out)) }
             } else {
-                saveLegacy(name) { out -> body.byteStream().copyTo(out) }
+                saveLegacy(name) { out -> body.byteStream().copyTo(LocalWrites(out)) }
             }
         }
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
-    private fun saveWithMediaStore(name: String, mime: String, job: JobOut, write: (java.io.OutputStream) -> Unit): String {
+    private fun saveWithMediaStore(name: String, mime: String, job: JobOut, write: (OutputStream) -> Unit): String {
         val resolver = context.contentResolver
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values = ContentValues().apply {
@@ -46,9 +48,13 @@ class DeviceSaver(private val context: Context) {
             job.title?.let { put(MediaStore.Audio.Media.TITLE, it) }
             job.artist?.let { put(MediaStore.Audio.Media.ARTIST, it) }
         }
-        val uri: Uri = resolver.insert(collection, values) ?: throw IOException("MediaStore refused the file")
+        val uri: Uri = try {
+            resolver.insert(collection, values)
+        } catch (e: Exception) {
+            throw LocalFileException(CANT_SAVE, e)
+        } ?: throw LocalFileException(CANT_SAVE)
         try {
-            resolver.openOutputStream(uri)?.use(write) ?: throw IOException("can't open $uri")
+            resolver.openOutputStream(uri)?.use(write) ?: throw LocalFileException(CANT_SAVE)
             resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
@@ -58,11 +64,16 @@ class DeviceSaver(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun saveLegacy(name: String, write: (java.io.OutputStream) -> Unit): String {
+    private fun saveLegacy(name: String, write: (OutputStream) -> Unit): String {
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), FOLDER)
-        if (!dir.exists() && !dir.mkdirs()) throw IOException("can't create $dir")
+        if (!dir.exists() && !dir.mkdirs()) throw LocalFileException(CANT_SAVE)
         val file = uniqueFile(dir, name)
-        file.outputStream().use(write)
+        val out = try {
+            file.outputStream()
+        } catch (e: Exception) {
+            throw LocalFileException(CANT_SAVE, e)
+        }
+        out.use(write)
         MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
         return "Music/$FOLDER/${file.name}"
     }
@@ -77,8 +88,22 @@ class DeviceSaver(private val context: Context) {
         return candidate
     }
 
+    private class LocalWrites(private val out: OutputStream) : OutputStream() {
+        override fun write(b: Int) = guard { out.write(b) }
+        override fun write(b: ByteArray, off: Int, len: Int) = guard { out.write(b, off, len) }
+        override fun flush() = guard { out.flush() }
+        override fun close() = guard { out.close() }
+
+        private inline fun guard(block: () -> Unit) = try {
+            block()
+        } catch (e: IOException) {
+            throw LocalFileException(CANT_SAVE, e)
+        }
+    }
+
     companion object {
         const val FOLDER = "Rockbox"
+        const val CANT_SAVE = "This phone's storage may be full."
 
         fun fileNameFrom(header: String?): String? {
             if (header == null) return null

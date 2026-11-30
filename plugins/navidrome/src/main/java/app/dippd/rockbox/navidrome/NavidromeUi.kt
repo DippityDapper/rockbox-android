@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.dippd.rockbox.navidrome.api.ApiException
 import app.dippd.rockbox.navidrome.api.NavidromeAuth
 import app.dippd.rockbox.navidrome.api.NowPlayingEntry
 import app.dippd.rockbox.navidrome.api.SubsonicApi
@@ -53,9 +54,15 @@ import app.dippd.rockbox.sdk.okhttp.okHttp
 import app.dippd.rockbox.sdk.ui.ArtworkImage
 import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.rockbox.sdk.ui.SectionTitle
+import app.dippd.rockbox.sdk.ui.attempt
+import app.dippd.rockbox.sdk.ui.friendlyMessage
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonPrimitive
+import retrofit2.HttpException
 import java.io.IOException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,8 +79,8 @@ fun NavidromeSetup(ctx: PluginContext, scope: SetupScope, onSaved: (String) -> U
         busy = true
         error = null
         coroutines.launch {
-            val result = runCatching {
-                val base = url.trim().trimEnd('/')
+            val result = attempt {
+                val base = cleanServerAddress(url)
                 val login = NavidromeAuth(ctx.okHttp).login(base, username.trim(), password)
                 val creds = login?.credentials ?: SubsonicCredentials.fromPassword(username.trim(), password)
                 val http = ctx.okHttp.newBuilder().addInterceptor(SubsonicAuthInterceptor { creds }).build()
@@ -94,27 +101,30 @@ fun NavidromeSetup(ctx: PluginContext, scope: SetupScope, onSaved: (String) -> U
                 onSaved(it.id)
                 scope.done()
             }.onFailure { e ->
-                error = when (e) {
-                    is SubsonicException -> if (e.code == 40) "Wrong username or password" else e.message
-                    is IOException -> "Can't reach that server. Check the address."
-                    else -> e.message ?: "Couldn't sign in"
-                }
+                error = signInError(e)
             }
         }
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text(if (existing == null) "Add a Navidrome server" else "Sign in to ${existing.name}") }, navigationIcon = { BackButton({ scope.cancel() }) }) }) { padding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (existing == null) "Add a Navidrome server" else "Sign in to ${existing.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { BackButton({ scope.cancel() }) },
+            )
+        },
+    ) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Works with Navidrome and other Subsonic-compatible servers. Your password is only used to sign in and is never saved.", style = MaterialTheme.typography.bodyMedium)
+            Text("Works with Navidrome and other Subsonic servers. Your password isn't saved.", style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(url, { url = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { signIn() }, enabled = !busy && url.length > 8 && username.isNotBlank() && password.isNotEmpty()) { Text("Sign in") }
                 TextButton(onClick = { scope.cancel() }) { Text("Cancel") }
@@ -131,22 +141,22 @@ fun ListeningNow(ctx: PluginContext, source: NavidromeSource, scope: SlotScope) 
     val connection = active?.takeIf { it.type == SOURCE } ?: return
     if (offline) return
     var entries by remember(connection.id) { mutableStateOf<List<NowPlayingEntry>>(emptyList()) }
-    val me = (connection.config["username"] as? JsonPrimitive)?.content
     val coroutines = rememberCoroutineScope()
     LaunchedEffect(connection.id) {
-        entries = runCatching { source.client(connection.id).repo.nowPlaying() }.getOrDefault(emptyList()).filter { it.username != me }
+        val mine = listOfNotNull((connection.config["username"] as? JsonPrimitive)?.content, ctx.connections.secrets(connection.id)["username"])
+        entries = othersListening(attempt { source.nowPlaying(connection.id) }.getOrDefault(emptyList()), mine)
     }
     if (entries.isEmpty()) return
     Column {
         SectionTitle("Listening now")
         LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(entries, key = { it.username + it.id }) { e ->
+            items(entries, key = { listeningKey(it) }) { e ->
                 Column(
                     Modifier.width(140.dp).clickable {
                         coroutines.launch {
-                            runCatching { source.client(connection.id).repo.song(e.id).toTrack(connection.id) }
+                            attempt { source.song(connection.id, e.id) }
                                 .onSuccess { ctx.player.play(listOf(it)) }
-                                .onFailure { scope.ui.showMessage("Couldn't play it: ${it.message}") }
+                                .onFailure { scope.ui.showMessage(it.friendlyMessage()) }
                         }
                     },
                 ) {
@@ -158,4 +168,32 @@ fun ListeningNow(ctx: PluginContext, source: NavidromeSource, scope: SlotScope) 
             }
         }
     }
+}
+
+internal fun listeningKey(e: NowPlayingEntry): String = "${e.username}|${e.playerName.orEmpty()}|${e.id}"
+
+internal fun othersListening(entries: List<NowPlayingEntry>, myNames: List<String>): List<NowPlayingEntry> {
+    val mine = myNames.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    return entries.filter { it.username.trim().lowercase() !in mine }.distinctBy { listeningKey(it) }
+}
+
+internal fun cleanServerAddress(input: String): String {
+    var address = input.trim().substringBefore('#').substringBefore('?').trim().trimEnd('/')
+    if (!address.contains("://")) address = "https://$address"
+    val pathStart = address.indexOf('/', address.indexOf("://") + 3).takeIf { it >= 0 } ?: return address
+    var path = address.drop(pathStart)
+    val rest = "$path/".lastIndexOf("/rest/", ignoreCase = true)
+    if (rest >= 0) path = path.take(rest).trimEnd('/')
+    if (path.endsWith("/app", ignoreCase = true)) path = path.dropLast(4).trimEnd('/')
+    return address.take(pathStart) + path
+}
+
+internal fun signInError(e: Throwable): String = when (e) {
+    is ApiException -> e.message
+    is SubsonicException -> if (e.rejectsSignIn) "Wrong username or password" else e.friendlyMessage()
+    is SerializationException, is SSLHandshakeException, is SSLPeerUnverifiedException -> e.friendlyMessage()
+    is IOException -> "Can't reach that server. Check the address."
+    is HttpException -> if (e.code() == 404) "No server found at that address." else e.friendlyMessage()
+    is IllegalArgumentException -> "That address doesn't look right. Check it."
+    else -> e.friendlyMessage()
 }

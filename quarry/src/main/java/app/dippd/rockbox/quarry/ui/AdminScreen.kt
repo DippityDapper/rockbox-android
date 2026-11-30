@@ -2,6 +2,8 @@ package app.dippd.rockbox.quarry.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -45,22 +48,20 @@ import app.dippd.rockbox.quarry.api.EvalSummary
 import app.dippd.rockbox.sdk.ui.LoadState
 import app.dippd.rockbox.quarry.ui.ShowMessages
 import app.dippd.rockbox.quarry.quarry
+import app.dippd.rockbox.sdk.ui.BackButton
 import app.dippd.rockbox.sdk.ui.formatBytes
 import app.dippd.rockbox.sdk.ui.formatTime
 
-private val PROVIDERS = listOf("ollama", "openai_compatible", "anthropic")
-private val MODES = listOf("off", "when_unsure", "every_song")
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AdminScreen(onSettings: () -> Unit) {
+fun AdminScreen(onBack: () -> Unit) {
     val container = quarry()
     val vm: AdminViewModel = viewModel { AdminViewModel(container) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     ShowMessages(vm.messages)
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Admin") }, actions = { TextButton(onClick = onSettings) { Text("Settings") } })
+        TopAppBar(title = { Text("Admin") }, navigationIcon = { BackButton(onBack) })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             YtdlpCard(ui, vm)
             CookiesCard(ui)
@@ -85,11 +86,12 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 private fun <T> LoadStateContent(state: LoadState<T>, content: @Composable (T) -> Unit) {
     when (state) {
         LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-        is LoadState.Error -> Text(state.message, color = MaterialTheme.colorScheme.error)
+        is LoadState.Error -> ErrorText(state.message)
         is LoadState.Ready -> content(state.data)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun YtdlpCard(ui: AdminUi, vm: AdminViewModel) = Section("yt-dlp and Deno") {
     LoadStateContent(ui.ytdlp) { s ->
@@ -98,26 +100,35 @@ private fun YtdlpCard(ui: AdminUi, vm: AdminViewModel) = Section("yt-dlp and Den
             "Auto-update ${if (s.config.enabled) "on" else "off"}, ${s.config.channel} channel, every ${s.config.intervalHours ?: "?"} h (Deno every ${s.config.denoIntervalHours ?: "?"} h)",
             style = MaterialTheme.typography.bodySmall,
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { vm.updateNow("yt-dlp") }, enabled = !ui.updateRunning) { Text(if (ui.updating == "yt-dlp") "Updating…" else "Update yt-dlp now") }
-            OutlinedButton(onClick = { vm.updateNow("deno") }, enabled = !ui.updateRunning) { Text(if (ui.updating == "deno") "Updating…" else "Deno") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { vm.updateNow("yt-dlp") }, enabled = !ui.updateRunning) { Text(if (ui.updating == "yt-dlp") "Updating…" else "Update yt-dlp", maxLines = 1) }
+            OutlinedButton(onClick = { vm.updateNow("deno") }, enabled = !ui.updateRunning) { Text(if (ui.updating == "deno") "Updating…" else "Update Deno", maxLines = 1) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = ui.force, onCheckedChange = { vm.setForce(it) })
-            Text("Force (reinstall even if current)", style = MaterialTheme.typography.bodySmall)
+            Text("Reinstall even if up to date", style = MaterialTheme.typography.bodySmall)
         }
         if (ui.updateRunning) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("Update check running on the server…", style = MaterialTheme.typography.bodySmall)
         }
-        ui.lastUpdate?.let { Text("Last result: ${it.component} ${it.result}: ${it.message}", style = MaterialTheme.typography.bodySmall) }
+        ui.lastUpdate?.let {
+            Text(
+                "Last result: " + listOfNotNull(it.component, it.result, it.message).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
         var showAll by remember { mutableStateOf(false) }
         Text("History", style = MaterialTheme.typography.titleSmall)
         (if (showAll) s.history else s.history.take(5)).forEach { h ->
             Text(
-                "${formatTime(h.checkedAt)}  ${h.component}  ${h.fromVersion ?: "?"} → ${h.toVersion ?: "?"}  ${h.result}" + (h.message?.let { "\n  $it" } ?: ""),
+                listOf(formatTime(h.checkedAt), h.component, "${h.fromVersion ?: "?"} › ${h.toVersion ?: "?"}", h.result).joinToString(" · ") + (h.message?.let { "\n$it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (s.history.size > 5) TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Show less" else "Show all ${s.history.size}") }
@@ -129,10 +140,10 @@ private fun CookiesCard(ui: AdminUi) = Section("Logins (cookies)") {
     LoadStateContent(ui.cookies) { c ->
         Text(
             if (c.youtube.present) "YouTube cookies: present (updated ${formatTime(c.youtube.updatedAt)}" + (c.youtube.uploadedAt?.let { ", uploaded ${formatTime(it)}" } ?: "") + ")"
-            else "YouTube cookies: none. Age-restricted and some music videos will fail with error_kind=auth.",
+            else "YouTube cookies: none. Age-restricted and some music videos will fail.",
         )
-        Text(if (c.soundcloudToken) "SoundCloud token: set (full Go+ tracks)" else "SoundCloud token: not set (Go+ tracks are 30-s clips)")
-        Text("Upload: PUT /v1/admin/cookies/youtube (multipart) and PUT /v1/admin/soundcloud-token; not in this app.", style = MaterialTheme.typography.bodySmall)
+        Text(if (c.soundcloudToken) "SoundCloud token: set" else "SoundCloud token: not set (Go+ songs are 30-sec clips)")
+        Text("Upload these from the server's web admin.", style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -143,7 +154,7 @@ private fun AiSettingsCard(ui: AdminUi, vm: AdminViewModel) = Section("AI settin
     val saved = ui.ai
     if (form == null || saved == null) {
         val error = ui.aiError
-        if (error != null) Text(error, color = MaterialTheme.colorScheme.error) else LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (error != null) ErrorText(error) else LinearProgressIndicator(Modifier.fillMaxWidth())
     } else {
         AiSettingsForm(ui, form, saved, vm)
     }
@@ -153,49 +164,51 @@ private fun AiSettingsCard(ui: AdminUi, vm: AdminViewModel) = Section("AI settin
 @Composable
 private fun AiSettingsForm(ui: AdminUi, form: AiForm, saved: app.dippd.rockbox.quarry.api.AiSettingsOut, vm: AdminViewModel) {
     Text("Provider", style = MaterialTheme.typography.labelLarge)
-    Choice(PROVIDERS, form.provider) { v -> vm.editAi { copy(provider = v) } }
+    Choice(AI_PROVIDERS, form.provider, { aiProviderLabel(it) }) { v -> vm.editAi { copy(provider = v) } }
     Text("Mode", style = MaterialTheme.typography.labelLarge)
-    Choice(MODES, form.mode) { v -> vm.editAi { copy(mode = v) } }
+    Choice(AI_MODES, form.mode, { aiModeLabel(it) }) { v -> vm.editAi { copy(mode = v) } }
     Field("Model", form.model, Modifier.fillMaxWidth()) { v -> vm.editAi { copy(model = v) } }
-    Field("Base URL (empty = provider default)", form.baseUrl, Modifier.fillMaxWidth()) { v -> vm.editAi { copy(baseUrl = v) } }
+    Field("Base URL", form.baseUrl, Modifier.fillMaxWidth(), placeholder = "Provider default") { v -> vm.editAi { copy(baseUrl = v) } }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Field("Timeout s", form.timeoutS, Modifier.weight(1f), number = true) { v -> vm.editAi { copy(timeoutS = v) } }
+        Field("Timeout (s)", form.timeoutS, Modifier.weight(1f), number = true) { v -> vm.editAi { copy(timeoutS = v) } }
         Field("Daily cloud cap", form.dailyCloudCap, Modifier.weight(1f), number = true) { v -> vm.editAi { copy(dailyCloudCap = v) } }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Field("keep_alive", form.keepAlive, Modifier.weight(1f)) { v -> vm.editAi { copy(keepAlive = v) } }
-        Field("num_ctx", form.numCtx, Modifier.weight(1f), number = true) { v -> vm.editAi { copy(numCtx = v) } }
+        Field("Keep alive", form.keepAlive, Modifier.weight(1f)) { v -> vm.editAi { copy(keepAlive = v) } }
+        Field("Context size", form.numCtx, Modifier.weight(1f), number = true) { v -> vm.editAi { copy(numCtx = v) } }
     }
     if (form.provider != "ollama") {
         val stored = saved.apiKeys[form.provider] == true
         OutlinedSecureTextField(
             state = vm.apiKey,
-            label = { Text("API key for ${form.provider}") },
-            placeholder = { Text(if (stored) "stored (leave empty to keep)" else "not set") },
+            label = { Text("API key for ${aiProviderLabel(form.provider)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text(if (stored) "Saved. Leave empty to keep." else "Not set", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             modifier = Modifier.fillMaxWidth(),
         )
-        if (stored && form.provider == saved.provider) TextButton(onClick = { vm.removeApiKey() }) { Text("Remove stored key") }
+        if (stored && form.provider == saved.provider) TextButton(onClick = { vm.removeApiKey() }) { Text("Remove saved key") }
     }
-    ui.aiError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    ui.aiError?.let { ErrorText(it) }
     Button(onClick = { vm.saveAi() }, enabled = !ui.aiSaving) { Text(if (ui.aiSaving) "Saving…" else "Save") }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Choice(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+private fun Choice(options: List<String>, selected: String, label: (String) -> String, onSelect: (String) -> Unit) {
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { i, o ->
-            SegmentedButton(selected = o == selected, onClick = { onSelect(o) }, shape = SegmentedButtonDefaults.itemShape(i, options.size)) {
-                Text(o.replace('_', ' '), style = MaterialTheme.typography.labelSmall)
+            SegmentedButton(selected = o == selected, onClick = { onSelect(o) }, shape = SegmentedButtonDefaults.itemShape(i, options.size), icon = {}) {
+                Text(label(o), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
 @Composable
-private fun Field(label: String, value: String, modifier: Modifier = Modifier, number: Boolean = false, onChange: (String) -> Unit) {
+private fun Field(label: String, value: String, modifier: Modifier = Modifier, number: Boolean = false, placeholder: String? = null, onChange: (String) -> Unit) {
     OutlinedTextField(
-        value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true, modifier = modifier,
+        value = value, onValueChange = onChange, singleLine = true, modifier = modifier,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        placeholder = placeholder?.let { p -> { Text(p, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
     )
 }
@@ -203,24 +216,31 @@ private fun Field(label: String, value: String, modifier: Modifier = Modifier, n
 @Composable
 private fun ModelsCard(ui: AdminUi, vm: AdminViewModel) = Section("Local models (Ollama)") {
     LoadStateContent(ui.models) { m ->
-        if (!m.reachable) Text("Ollama isn't reachable: ${m.error ?: "unknown"}", color = MaterialTheme.colorScheme.error)
+        if (!m.reachable) ErrorText("Can't reach Ollama" + (m.error?.let { ": $it" } ?: ""))
         m.models.forEach { model ->
             val loaded = m.loaded.any { it.name == model.name }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(model.name.orEmpty() + if (loaded) "  (loaded on GPU)" else "")
-                    Text(listOfNotNull(model.parameters, model.quantization, formatBytes(model.size).ifEmpty { null }).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                    Text(model.name.orEmpty() + if (loaded) " · loaded" else "", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(model.parameters, model.quantization, formatBytes(model.size).ifEmpty { null }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
                 model.name?.let { name -> IconButton(onClick = { vm.deleteModel(name) }) { Icon(Icons.Default.Delete, "Delete $name") } }
             }
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = ui.pullName, onValueChange = { vm.setPullName(it) }, label = { Text("Model to pull, e.g. qwen3:4b") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(
+            value = ui.pullName,
+            onValueChange = { vm.setPullName(it) },
+            label = { Text("Model") },
+            placeholder = { Text("qwen3:4b") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
         Button(onClick = { vm.pull() }, enabled = ui.pullName.isNotBlank()) { Text("Pull") }
     }
     ui.pulls.values.forEach { p ->
-        Text("${p.model}: ${p.status ?: ""}" + (p.error?.let { " ($it)" } ?: ""), style = MaterialTheme.typography.bodySmall)
+        Text(listOfNotNull(p.model, p.status, p.error).joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val progress = p.progress
         if (p.status != "success" && p.status != "error") {
             if (progress != null) LinearProgressIndicator(progress = { progress.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
@@ -234,13 +254,13 @@ private fun ModelsCard(ui: AdminUi, vm: AdminViewModel) = Section("Local models 
 
 @Composable
 private fun EvalCard(ui: AdminUi, vm: AdminViewModel) = Section("AI eval") {
-    Text("Scores the current provider/model against the service's hand-checked test songs.", style = MaterialTheme.typography.bodySmall)
+    Text("Tests the current model on known songs.", style = MaterialTheme.typography.bodySmall)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = ui.evalLimit, onValueChange = { vm.setEvalLimit(it) }, label = { Text("Songs (empty = all)") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(180.dp))
-        Button(onClick = { vm.runEval() }, enabled = ui.evalRun?.status != "running") { Text("Run eval") }
+        OutlinedTextField(value = ui.evalLimit, onValueChange = { vm.setEvalLimit(it) }, label = { Text("Songs", maxLines = 1) }, placeholder = { Text("All", maxLines = 1) },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+        Button(onClick = { vm.runEval() }, enabled = ui.evalRun?.status != "running") { Text("Run eval", maxLines = 1) }
     }
-    ui.evalError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    ui.evalError?.let { ErrorText(it) }
     ui.evalRun?.let { run -> EvalRunView(run) }
     val older = ui.evals.filter { it.id != ui.evalRun?.id }.take(5)
     if (older.isNotEmpty()) {
@@ -248,10 +268,16 @@ private fun EvalCard(ui: AdminUi, vm: AdminViewModel) = Section("AI eval") {
         older.forEach { run ->
             val s = run.report?.summary
             Text(
-                "${formatTime(run.createdAt)}  ${run.provider}/${run.model}  ${run.status}" +
-                    (s?.allFieldsRight?.let { "  all fields right ${(it * 100).toInt()}%" } ?: "") +
-                    (s?.secondsPerSong?.let { "  ${it}s/song" } ?: ""),
+                listOfNotNull(
+                    formatTime(run.createdAt),
+                    "${run.provider}/${run.model}",
+                    run.status,
+                    s?.allFieldsRight?.let { "all fields right ${(it * 100).toInt()}%" },
+                    s?.secondsPerSong?.let { "${it}s/song" },
+                ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -259,11 +285,11 @@ private fun EvalCard(ui: AdminUi, vm: AdminViewModel) = Section("AI eval") {
 
 @Composable
 private fun EvalRunView(run: EvalOut) {
-    Text("${run.provider}/${run.model}: ${run.status}", style = MaterialTheme.typography.labelLarge)
+    Text("${run.provider}/${run.model}: ${run.status}", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     if (run.status == "running") {
         LinearProgressIndicator(progress = { (run.progress ?: 0.0).toFloat() }, modifier = Modifier.fillMaxWidth())
     }
-    run.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    run.error?.let { ErrorText(it) }
     run.report?.summary?.let { SummaryView(it) }
 }
 
@@ -272,7 +298,7 @@ private fun SummaryView(s: EvalSummary) {
     Text("${s.cases} songs, ${s.errors} errors" + (s.allFieldsRight?.let { ", all fields right ${(it * 100).toInt()}%" } ?: ""))
     s.accuracy.forEach { (field, value) ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(field, Modifier.width(110.dp), style = MaterialTheme.typography.bodySmall)
+            Text(fieldLabel(field), Modifier.width(110.dp), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             LinearProgressIndicator(progress = { value.toFloat() }, modifier = Modifier.weight(1f))
             Text(" ${(value * 100).toInt()}%", Modifier.width(48.dp), style = MaterialTheme.typography.bodySmall)
         }

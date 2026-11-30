@@ -13,6 +13,9 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.core.content.ContextCompat
+import app.dippd.music.data.Notifications
+import app.dippd.music.ui.common.plural
+import app.dippd.music.ui.common.shortMessage
 import app.dippd.rockbox.sdk.Acquirer
 import app.dippd.rockbox.sdk.ActionScope
 import app.dippd.rockbox.sdk.ConnectionType
@@ -24,6 +27,7 @@ import app.dippd.rockbox.sdk.LyricsProvider
 import app.dippd.rockbox.sdk.Mix
 import app.dippd.rockbox.sdk.MixProvider
 import app.dippd.rockbox.sdk.MixRequest
+import app.dippd.rockbox.sdk.Notice
 import app.dippd.rockbox.sdk.PlayListener
 import app.dippd.rockbox.sdk.PlayerControl
 import app.dippd.rockbox.sdk.Plugin
@@ -107,6 +111,7 @@ class Contributions {
     val sync = mutableListOf<SyncTask>()
     val share = mutableListOf<ShareHandler>()
     val services = mutableMapOf<String, suspend (JsonObject) -> JsonObject?>()
+    val notices = mutableListOf<Flow<List<Notice>>>()
 }
 
 class PluginHost(
@@ -174,12 +179,13 @@ class PluginHost(
                 checkRequirements()
                 publish()
             }
+            runCatching { Notifications.cancelOngoingExcept(app, loaded().map { it.info.id }.toSet()) }
             _ready.value = true
             store.takeCrashDisabledNotice()?.let { id ->
                 val name = _entries.value.firstOrNull { it.pluginId == id }?.name ?: id
                 emit(HostEvent.Message("$name was turned off because it crashed. You can turn it back on in Settings › Plugins."))
             }
-            if (safeMode) emit(HostEvent.Message("Safe mode: plugins from other apps are off until you leave it in Settings › Plugins."))
+            if (safeMode) emit(HostEvent.Message("Safe mode: installed plugins are off until you leave it in Settings › Plugins."))
         }
     }
 
@@ -194,7 +200,11 @@ class PluginHost(
     fun reportError(pluginId: String, error: Throwable) {
         Log.w(TAG, "Plugin $pluginId failed", error)
         val name = snapshot.flatMap { it.plugins }.firstOrNull { it.info.id == pluginId }?.info?.name ?: pluginId
-        emit(HostEvent.Message("$name had a problem: ${error.message ?: error.javaClass.simpleName}"))
+        val text = when (error) {
+            is TimeoutCancellationException -> "$name took too long to answer"
+            else -> error.shortMessage("").let { if (it.isEmpty()) "$name had a problem" else "$name: $it" }
+        }
+        emit(HostEvent.Message(text))
     }
 
     private fun loaded(): List<LoadedPlugin> = snapshot.flatMap { it.plugins }
@@ -225,6 +235,8 @@ class PluginHost(
     fun syncTasks(): List<Registered<SyncTask>> = collect { it.sync }
 
     fun shareHandlers(): List<Registered<ShareHandler>> = collect { it.share }
+
+    fun noticeFlows(): List<Registered<Flow<List<Notice>>>> = collect { it.notices }
 
     fun nameOf(pluginId: String): String? = loaded().firstOrNull { it.info.id == pluginId }?.info?.name
 
@@ -354,14 +366,28 @@ class PluginHost(
     }
 
     private fun checkRequirements() {
-        val active = packages.values.flatMap { p -> p.plugins.map { it.info.id } }.toSet()
-        for ((key, pkg) in packages.toMap()) {
-            val missing = pkg.plugins.filter { lp -> lp.info.requires.any { it !in active } }
-            if (missing.isEmpty()) continue
-            missing.forEach { lp ->
-                runCatching { lp.plugin.onDestroy() }
-                lp.context.scope.cancel()
+        repeat(MAX_REQUIREMENT_PASSES) {
+            dropUnmetRequirements()
+            val active = packages.values.flatMap { p -> p.plugins.map { it.info.id } }.toSet()
+            val waiting = packages.values.flatMap { p ->
+                p.entries.filter { it.status == PluginStatus.MISSING_REQUIREMENT && it.pluginId != null }.map { p.key to it }
             }
+            val ready = PluginRules.readyToReturn(waiting.associate { (_, e) -> e.pluginId!! to e.requires }, active)
+            val keys = waiting.filter { (_, e) -> e.pluginId in ready }.map { it.first }.distinct()
+            if (keys.isEmpty()) return
+            keys.forEach { reloadKey(it) }
+        }
+    }
+
+    private fun dropUnmetRequirements() {
+        val loaded = packages.values.flatMap { p -> p.plugins.map { it.info.id to it.info.requires } }.toMap()
+        val unmet = PluginRules.unmetRequirements(loaded)
+        if (unmet.isEmpty()) return
+        val names = packages.values.flatMap { it.entries }.mapNotNull { e -> e.pluginId?.let { it to e.name } }.toMap()
+        for ((key, pkg) in packages.toMap()) {
+            val missing = pkg.plugins.filter { it.info.id in unmet }
+            if (missing.isEmpty()) continue
+            missing.forEach { lp -> stop(lp) }
             val missingIds = missing.map { it.info.id }.toSet()
             packages[key] = LoadedPackage(
                 key,
@@ -369,15 +395,36 @@ class PluginHost(
                 pkg.loader,
                 pkg.plugins.filter { it.info.id !in missingIds },
                 pkg.entries.map { e ->
-                    if (e.pluginId in missingIds) {
-                        val needs = missing.first { it.info.id == e.pluginId }.info.requires.filter { it !in active }
-                        e.copy(status = PluginStatus.MISSING_REQUIREMENT, detail = "Needs the ${needs.joinToString()} plugin.")
+                    val needs = unmet[e.pluginId]
+                    if (e.pluginId in missingIds && needs != null) {
+                        e.copy(status = PluginStatus.MISSING_REQUIREMENT, detail = PluginRules.needsText(needs.map { names[it] ?: it }))
                     } else {
                         e
                     }
                 },
             )
         }
+    }
+
+    private fun reloadKey(key: String) {
+        unload(key)
+        when {
+            key.startsWith("builtin:") -> {
+                val id = key.removePrefix("builtin:")
+                builtIns().firstOrNull { safeInfo(it)?.id == id }?.let { loadBuiltIn(it) }
+            }
+            key.startsWith("pkg:") -> {
+                val pkg = key.removePrefix("pkg:")
+                if (isInstalled(pkg)) loadPackage(pkg)
+            }
+        }
+    }
+
+    private fun stop(lp: LoadedPlugin) {
+        runCatching { lp.plugin.onDestroy() }.onFailure { Log.w(TAG, "onDestroy failed for ${lp.info.id}", it) }
+        lp.context.scope.cancel()
+        runCatching { Notifications.cancelOngoingForPlugin(app, lp.info.id) }
+        emit(HostEvent.Removed(lp.info.id))
     }
 
     private fun attribute(error: Throwable): String? {
@@ -410,11 +457,7 @@ class PluginHost(
 
     private fun unload(key: String) {
         val pkg = packages.remove(key) ?: return
-        pkg.plugins.forEach { lp ->
-            runCatching { lp.plugin.onDestroy() }.onFailure { Log.w(TAG, "onDestroy failed for ${lp.info.id}", it) }
-            lp.context.scope.cancel()
-            emit(HostEvent.Removed(lp.info.id))
-        }
+        pkg.plugins.forEach { lp -> stop(lp) }
     }
 
     private fun loadBuiltIn(plugin: Plugin) {
@@ -466,7 +509,7 @@ class PluginHost(
                 entries += entry(PluginStatus.FAILED, "One of its plugins has no details.")
                 continue
             }
-            val base = PluginEntry(key, packageName, info.id, info.name, info.summary, info.version.ifBlank { version }, false, fp, PluginStatus.ON, null, info.usesNetwork, info.outsideServices, info.requires)
+            val base = PluginEntry(key, packageName, info.id, info.name, info.summary, version.ifBlank { info.version }, false, fp, PluginStatus.ON, null, info.usesNetwork, info.outsideServices, info.requires)
             if (packages.values.any { p -> p.entries.any { it.pluginId == info.id } } || entries.any { it.pluginId == info.id }) {
                 entries += base.copy(status = PluginStatus.FAILED, detail = "Another plugin already uses the id “${info.id}”.")
                 continue
@@ -479,7 +522,7 @@ class PluginHost(
     }
 
     private fun activate(plugin: Plugin, info: PluginInfo, res: Resources, loader: ClassLoader, base: PluginEntry): Pair<LoadedPlugin?, PluginEntry> {
-        if (store.isCrashDisabled(info.id)) return null to base.copy(status = PluginStatus.CRASHED, detail = "${store.crashCount(info.id)} crashes in the last day.")
+        if (store.isCrashDisabled(info.id)) return null to base.copy(status = PluginStatus.CRASHED, detail = "${plural(store.crashCount(info.id), "crash", "crashes")} in the last day.")
         if (store.isDisabled(info.id)) return null to base.copy(status = PluginStatus.OFF)
         val ctx = HostPluginContext(info.id, info.name, app, res, loader, servicesProvider(), this)
         val c = Contributions()
@@ -495,6 +538,7 @@ class PluginHost(
             override fun radio(provider: RadioProvider) { c.radio += provider }
             override fun sync(task: SyncTask) { c.sync += task }
             override fun share(handler: ShareHandler) { c.share += handler }
+            override fun notices(notices: Flow<List<Notice>>) { c.notices += notices }
             override fun service(name: String, handler: suspend (JsonObject) -> JsonObject?) { c.services[name] = handler }
         }
         store.markLoading(info.id)
@@ -573,5 +617,6 @@ class PluginHost(
     companion object {
         private const val TAG = "PluginHost"
         private const val ACTION_TIMEOUT_MS = 60_000L
+        private const val MAX_REQUIREMENT_PASSES = 8
     }
 }

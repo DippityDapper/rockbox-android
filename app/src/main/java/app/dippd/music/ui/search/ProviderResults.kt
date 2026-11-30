@@ -25,7 +25,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +66,7 @@ fun ProviderResults(provider: Registered<SearchProvider>, query: String) {
     when {
         query.isBlank() -> EmptyBox("Search ${provider.value.label}")
         list == null -> LoadingBox()
-        list.isEmpty() -> EmptyBox(if (failed) "${provider.value.label} couldn't search right now" else "Nothing found")
+        list.isEmpty() -> EmptyBox(if (failed) "Couldn't search ${provider.value.label}" else "Nothing found")
         else -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             items(list, key = { "${it.provider}:${it.id}" }) { hit -> HitRow(hit) { chosen = hit } }
         }
@@ -102,21 +101,20 @@ private fun HitRow(hit: SearchHit, onClick: () -> Unit) {
 private fun HitSheet(hit: SearchHit, onDismiss: () -> Unit) {
     val container = appContainer()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val target = AcquireTarget.Hit(hit)
     val acquirers = remember(hit) {
         container.plugins.acquirers().filter { runCatching { it.value.accepts(target) }.getOrDefault(false) }
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(bottom = 24.dp)) {
-            Text(hit.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp))
-            if (hit.subtitle.isNotBlank()) Text(hit.subtitle, modifier = Modifier.padding(horizontal = 24.dp))
+            Text(hit.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
+            if (hit.subtitle.isNotBlank()) Text(hit.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
             Spacer(Modifier.height(8.dp))
             acquirers.forEach { a ->
                 ListItem(
                     modifier = Modifier.clickable {
                         onDismiss()
-                        scope.launch {
+                        container.mainScope.launch {
                             val ui = container.plugins.contextFor(a.pluginId)?.ui ?: return@launch
                             container.plugins.guarded(a.pluginId) { a.value.acquire(target, ui) }
                         }
@@ -136,7 +134,7 @@ private fun HitSheet(hit: SearchHit, onDismiss: () -> Unit) {
                 )
             }
             if (acquirers.isEmpty() && hit.url == null) {
-                Text("No plugin can get this song yet.", modifier = Modifier.padding(24.dp))
+                Text("No way to get this song yet.", modifier = Modifier.padding(24.dp))
             }
         }
     }

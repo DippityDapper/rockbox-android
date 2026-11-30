@@ -44,6 +44,7 @@ object KeepRules {
         container.offline.removeTrackIds(gone)
         val bitrate = container.prefs.current.downloadBitrate
         dao.insertIfAbsent(tracks.map { DownloadEntity.of(it, bitrate, rule.id) })
+        container.offline.requeueFailed(wanted.toList())
         container.db.keepRules().synced(rule.id, System.currentTimeMillis())
         container.offline.start()
     }
@@ -72,7 +73,7 @@ object KeepRules {
         val request = OneTimeWorkRequestBuilder<KeepWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 }
 
@@ -80,9 +81,8 @@ class KeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val container = (applicationContext as MusicApp).container
         container.plugins.awaitReady()
-        KeepRules.syncAll(container)
-        container.sync.recordKeepRun()
-        if (!container.isOffline.value) container.sync.executeDetails()
+        container.sync.recordKeepRun(KeepRules.syncAll(container))
+        if (!container.isOffline.value && !container.sync.detailsCheckedRecently()) container.sync.executeDetails()
         return Result.success()
     }
 }

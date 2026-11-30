@@ -37,7 +37,7 @@ data class PluginInfo(
 |---|---|
 | `id` | Unique and stable. Storage is keyed by it, and other plugins refer to it in `requires`. Use lowercase letters, digits and dashes. |
 | `name`, `summary` | Shown on the Plugins screen and in the Trust dialog. |
-| `version` | Shown on the Plugins screen. |
+| `version` | Shown on the Plugins screen for built-in plugins. For a plugin APK the screen shows the APK's `versionName`, the same version Settings › Updates compares. |
 | `requires` | Plugin ids that must be loaded and on first. Otherwise this plugin waits and shows "Needs another plugin". |
 | `usesNetwork` | Shown in the Trust dialog. |
 | `outsideServices` | Names of services outside the person's own servers that the plugin contacts, for example `"LRCLIB"`. Shown on the Plugins screen. |

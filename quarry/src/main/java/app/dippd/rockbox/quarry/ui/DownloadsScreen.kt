@@ -8,6 +8,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,9 +47,9 @@ import app.dippd.rockbox.quarry.QuarryCore
 import app.dippd.rockbox.quarry.data.ServerEvent
 import app.dippd.rockbox.quarry.data.StreamItem
 import app.dippd.rockbox.quarry.api.apiCall
+import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.api.JobOut
 import app.dippd.rockbox.sdk.ui.EmptyBox
-import app.dippd.rockbox.sdk.ui.ErrorBox
 import app.dippd.rockbox.sdk.ui.LoadingBox
 import app.dippd.rockbox.quarry.ui.MessageQueue
 import app.dippd.rockbox.quarry.ui.ShowMessages
@@ -66,8 +68,8 @@ import kotlinx.coroutines.launch
 data class DownloadsUi(
     val loading: Boolean = true,
     val error: String? = null,
-        val jobs: List<JobOut> = emptyList(),
-        val children: Map<String, List<JobOut>> = emptyMap(),
+    val jobs: List<JobOut> = emptyList(),
+    val children: Map<String, List<JobOut>> = emptyMap(),
 )
 
 class DownloadsViewModel(private val container: QuarryCore) : ViewModel() {
@@ -75,7 +77,7 @@ class DownloadsViewModel(private val container: QuarryCore) : ViewModel() {
     val ui: StateFlow<DownloadsUi> = _ui.asStateFlow()
     val messages = MessageQueue()
     val live: StateFlow<Boolean> = container.events.connected
-    val saved: StateFlow<Map<String, String>> = container.deviceDownloads.saved
+    val saved: StateFlow<Set<String>> = container.deviceDownloads.saved
 
     init {
         load()
@@ -94,7 +96,7 @@ class DownloadsViewModel(private val container: QuarryCore) : ViewModel() {
         _ui.update { it.copy(loading = true, error = null) }
         apiCall { container.musicApi.downloads(limit = 50) }
             .onSuccess { list -> _ui.update { it.copy(loading = false, jobs = list.items) } }
-            .onFailure { e -> _ui.update { it.copy(loading = false, error = e.message) } }
+            .onFailure { e -> _ui.update { it.copy(loading = false, error = e.userMessage) } }
     }
 
     private suspend fun resync() {
@@ -129,24 +131,24 @@ class DownloadsViewModel(private val container: QuarryCore) : ViewModel() {
         viewModelScope.launch {
             apiCall { container.musicApi.download(job.id) }
                 .onSuccess { detail -> _ui.update { it.copy(children = it.children + (job.id to detail.children)) } }
-                .onFailure { messages.show(it.message ?: "Failed") }
+                .onFailure { messages.show(it.userMessage) }
         }
     }
 
     fun cancel(job: JobOut) = viewModelScope.launch {
-        apiCall { container.musicApi.cancelDownload(job.id) }.onSuccess { upsert(it) }.onFailure { messages.show(it.message ?: "Failed") }
+        apiCall { container.musicApi.cancelDownload(job.id) }.onSuccess { upsert(it) }.onFailure { messages.show(it.userMessage) }
     }
 
     fun retry(job: JobOut) = viewModelScope.launch {
-        apiCall { container.musicApi.retryDownload(job.id) }.onSuccess { upsert(it) }.onFailure { messages.show(it.message ?: "Failed") }
+        apiCall { container.musicApi.retryDownload(job.id) }.onSuccess { upsert(it) }.onFailure { messages.show(it.userMessage) }
     }
 
     fun play(job: JobOut) {
         val songId = job.navidromeSongId ?: return
         viewModelScope.launch {
-            apiCall { container.trackId(songId)?.let { container.ctx.library.item(it) as? app.dippd.rockbox.sdk.Track } ?: error("Not in your library yet") }
+            apiCall { container.trackId(songId)?.let { container.ctx.library.item(it) as? app.dippd.rockbox.sdk.Track } ?: error(NOT_YET) }
                 .onSuccess { track -> container.ctx.player.play(listOf(track)) }
-                .onFailure { messages.show("Navidrome doesn't have it yet (${it.message}). It scans new files within a minute.") }
+                .onFailure { messages.show(NOT_YET) }
         }
     }
 
@@ -154,33 +156,41 @@ class DownloadsViewModel(private val container: QuarryCore) : ViewModel() {
         val playlistId = job.navidromePlaylistId ?: return
         viewModelScope.launch {
             apiCall { container.playlistId(playlistId)?.let { container.ctx.library.tracks(it) }.orEmpty() }
-                .onSuccess { tracks -> if (tracks.isNotEmpty()) container.ctx.player.play(tracks) }
-                .onFailure { messages.show(it.message ?: "Failed") }
+                .onSuccess { tracks -> if (tracks.isNotEmpty()) container.ctx.player.play(tracks) else messages.show(NOT_YET) }
+                .onFailure { messages.show(it.userMessage) }
         }
     }
 
     fun saveToPhone(job: JobOut) = viewModelScope.launch {
         container.deviceDownloads.save(job)
-            .onSuccess { messages.show("Saved to $it") }
-            .onFailure { messages.show(it.message ?: "Failed") }
+            .onSuccess { messages.show("Saved to this phone") }
+            .onFailure { messages.show("Couldn't save “${job.title ?: "download"}”. ${it.userMessage}") }
+    }
+
+    fun storageDenied() = messages.show("Allow storage access to save to this phone.")
+
+    private companion object {
+        const val NOT_YET = "Not in your library yet. Try again in a minute."
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DownloadsScreen(onOpenSuggestion: (String) -> Unit) {
+fun DownloadsScreen(onOpenSuggestion: ((String) -> Unit)?) {
     val container = quarry()
     val vm: DownloadsViewModel = viewModel { DownloadsViewModel(container) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val live by vm.live.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
     val fixes = container.rememberEnabled(PhoneFeature.FIXES)
+    val features by container.features.collectAsStateWithLifecycle()
+    val openSuggestion = onOpenSuggestion.takeIf { fixes }
     ShowMessages(vm.messages)
 
     val context = LocalContext.current
     var pendingSave by remember { mutableStateOf<JobOut?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        pendingSave?.let { if (granted) vm.saveToPhone(it) }
+        pendingSave?.let { if (granted) vm.saveToPhone(it) else vm.storageDenied() }
         pendingSave = null
     }
     fun save(job: JobOut) {
@@ -198,21 +208,27 @@ fun DownloadsScreen(onOpenSuggestion: (String) -> Unit) {
         TopAppBar(
             title = { Text("Downloads") },
             actions = {
-                Tag(if (live) "Live" else "Offline",
-                    if (live) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    if (live) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!live) Tag("Reconnecting…", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
                 IconButton(onClick = { vm.load() }) { Icon(Icons.Default.Refresh, "Reload") }
             },
         )
+        if (features?.downloadsEnabled == false) {
+            Text(
+                DOWNLOADS_OFF,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
         when {
             ui.loading && ui.jobs.isEmpty() -> LoadingBox()
-            ui.error != null && ui.jobs.isEmpty() -> ErrorBox(ui.error!!, onRetry = { vm.load() })
+            ui.error != null && ui.jobs.isEmpty() -> QuarryErrorBox(ui.error!!, onRetry = { vm.load() })
             ui.jobs.isEmpty() -> EmptyBox("No downloads yet. Find something in Search.")
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 items(ui.jobs, key = { it.id }) { job ->
-                    JobRow(job, vm, onOpenSuggestion.takeIf { fixes }, saved, { save(it) })
+                    JobRow(job, vm, openSuggestion, saved, { save(it) })
                     ui.children[job.id]?.forEach { child ->
-                        Row(Modifier.padding(start = 24.dp)) { JobRow(child, vm, onOpenSuggestion.takeIf { fixes }, saved, { save(it) }) }
+                        Row(Modifier.padding(start = 24.dp)) { JobRow(child, vm, openSuggestion, saved, { save(it) }) }
                     }
                     HorizontalDivider()
                 }
@@ -221,8 +237,9 @@ fun DownloadsScreen(onOpenSuggestion: (String) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun JobRow(job: JobOut, vm: DownloadsViewModel, onOpenSuggestion: ((String) -> Unit)?, saved: Map<String, String>, save: (JobOut) -> Unit) {
+private fun JobRow(job: JobOut, vm: DownloadsViewModel, onOpenSuggestion: ((String) -> Unit)?, saved: Set<String>, save: (JobOut) -> Unit) {
     val playable = job.status == "done" && job.navidromeSongId != null
     Column(
         Modifier
@@ -234,8 +251,8 @@ private fun JobRow(job: JobOut, vm: DownloadsViewModel, onOpenSuggestion: ((Stri
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(job.title ?: job.playlist?.title ?: job.url, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                Text(listOfNotNull(job.artist, job.source, if (job.target == "device") "to phone" else null, job.username).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text(listOfNotNull(job.artist, job.source?.let { providerName(it) }, if (job.target == "device") "To phone" else null, job.username).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             StatusTag(job)
         }
@@ -244,30 +261,36 @@ private fun JobRow(job: JobOut, vm: DownloadsViewModel, onOpenSuggestion: ((Stri
             val p = job.progress
             if (p != null) LinearProgressIndicator(progress = { p.toFloat() }, modifier = Modifier.fillMaxWidth())
             else LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(listOfNotNull(job.stage, job.speed?.let { formatBytes(it) + "/s" }, job.eta?.let { formatDuration(it) + " left" }).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall)
+            val details = listOfNotNull(
+                job.stage?.takeUnless { it.equals("downloading", ignoreCase = true) }?.let { readable(it) },
+                p?.let { "${(it * 100).toInt()}%" },
+                job.speed?.let { formatBytes(it) + "/s" },
+                job.eta?.let { formatDuration(it) + " left" },
+            )
+            if (details.isNotEmpty()) {
+                Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         job.playlist?.let { pl ->
-            Text("${pl.done} of ${pl.total} done" + (if (pl.failed > 0) ", ${pl.failed} failed" else "") + " · tap for tracks", style = MaterialTheme.typography.bodySmall)
+            Text("${pl.done} of ${pl.total} done" + (if (pl.failed > 0) " · ${pl.failed} failed" else ""), style = MaterialTheme.typography.bodySmall)
         }
-        job.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        job.errorKind?.let { Tag(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer) }
-        job.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        job.error?.let { ErrorText(it) }
+        errorKindLabel(job.errorKind)?.let { Tag(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer) }
+        job.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
             if (onOpenSuggestion != null && job.suggestionsPending > 0 && job.suggestionId != null) {
-                AssistChip(onClick = { onOpenSuggestion(job.suggestionId) }, label = { Text("${job.suggestionsPending} fixes suggested") })
+                AssistChip(onClick = { onOpenSuggestion(job.suggestionId) }, label = { Text(fixesSuggested(job.suggestionsPending), maxLines = 1) })
             }
             if (job.isActive) TextButton(onClick = { vm.cancel(job) }) { Text("Cancel") }
             if (job.canRetry) TextButton(onClick = { vm.retry(job) }) { Text("Retry") }
             if (playable) TextButton(onClick = { vm.play(job) }) { Text("Play") }
             if (job.navidromePlaylistId != null) TextButton(onClick = { vm.playPlaylist(job) }) { Text("Play playlist") }
             if (job.target == "device" && job.status == "done") {
-                val where = saved[job.id]
                 when {
-                    where != null -> Text("Saved: $where", style = MaterialTheme.typography.bodySmall)
+                    job.id in saved -> Text("Saved to phone", style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterVertically))
                     job.fileAvailable -> TextButton(onClick = { save(job) }) { Text("Save to phone") }
-                    else -> Text("File expired on the server", style = MaterialTheme.typography.bodySmall)
+                    else -> Text("No longer on the server", style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterVertically))
                 }
             }
         }
@@ -277,10 +300,11 @@ private fun JobRow(job: JobOut, vm: DownloadsViewModel, onOpenSuggestion: ((Stri
 @Composable
 private fun StatusTag(job: JobOut) {
     val c = MaterialTheme.colorScheme
+    val label = jobStatusLabel(job.status)
     when (job.status) {
-        "done" -> Tag("done", c.tertiaryContainer, c.onTertiaryContainer)
-        "failed" -> Tag("failed", c.errorContainer, c.onErrorContainer)
-        "running" -> Tag(job.stage ?: "running", c.primaryContainer, c.onPrimaryContainer)
-        else -> Tag(job.status, c.surfaceVariant, c.onSurfaceVariant)
+        "done" -> Tag(label, c.tertiaryContainer, c.onTertiaryContainer)
+        "failed" -> Tag(label, c.errorContainer, c.onErrorContainer)
+        "running" -> Tag(label, c.primaryContainer, c.onPrimaryContainer)
+        else -> Tag(label, c.surfaceVariant, c.onSurfaceVariant)
     }
 }

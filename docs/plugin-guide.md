@@ -66,7 +66,7 @@ Rockbox notices the install while it runs. Open **Settings → Plugins**, check 
 - `rockbox.update.asset` is a regular expression for the APK's file name in a release.
 - Tag each release `v` plus your `versionName`, for example `v1.2.0`. Rockbox compares it with the installed version and ignores drafts and pre-releases.
 - Rockbox installs the download only if it's the same app, has a higher `versionCode` and is signed with the same key as the copy on the phone.
-- People choose under **Settings → Updates** whether your plugin updates on its own. Without this metadata the page says your plugin doesn't say where its updates come from.
+- People choose under **Settings → Updates** whether your plugin updates on its own. Without this metadata the page says your plugin "Updates outside Rockbox", and people update it the way they installed it.
 
 **The build:**
 
@@ -125,7 +125,7 @@ The `PluginInfo` fields:
 | `slot(Slot.Tab)` | a tab in Search or Library | [slots](sdk/slots.md) |
 | `slot(Slot.SettingsPage)` | a page under Settings | [slots](sdk/slots.md) |
 | `source` | a music library: browse, search, stream, download, likes, playlists | [sources](sdk/sources.md) |
-| `connectionType` | a kind of account people can add under Connections, with your sign-in screen | [sources](sdk/sources.md) |
+| `connectionType` | a kind of server people can add under Settings › Servers, with your sign-in screen | [sources](sdk/sources.md) |
 | `lyrics` | lyrics for songs | [extensions](sdk/extensions.md) |
 | `playListener` | told when a song starts and when it counts as played (scrobbling) | [extensions](sdk/extensions.md) |
 | `mixes`, `radio` | mixes for Home and song or artist radio | [extensions](sdk/extensions.md) |
@@ -133,6 +133,7 @@ The `PluginInfo` fields:
 | `share` | handle text or links shared to Rockbox from other apps | [extensions](sdk/extensions.md) |
 | `sync` | a task with a **Sync now** button, optionally on a schedule | [extensions](sdk/extensions.md) |
 | `service` | a named call other plugins can make | [extensions](sdk/extensions.md) |
+| `notices` | short cards at the top of Home for things the person needs to fix, like an expired sign-in | [extensions](sdk/extensions.md) |
 
 What `PluginContext` gives you (settings, secrets, files, the player, the library, history, network state and the UI) is described in [the context reference](sdk/context.md). The ready-made composables (artwork, loading and error boxes, settings rows) are in [the UI kit](sdk/ui-kit.md).
 

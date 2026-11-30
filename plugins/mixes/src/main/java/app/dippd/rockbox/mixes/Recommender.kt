@@ -6,7 +6,6 @@ import app.dippd.rockbox.sdk.HostLibrary
 import app.dippd.rockbox.sdk.History
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Track
-
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.ln
@@ -27,11 +26,11 @@ data class Mix(
 
 data class Recommendations(
     val mixes: List<Mix>,
-        val newAlbums: List<Collection>,
+    val newAlbums: List<Collection>,
     val topArtists: List<String>,
     val topGenres: List<String>,
-        val seeds: List<Track>,
-        val personal: Boolean,
+    val seeds: List<Track>,
+    val personal: Boolean,
 )
 
 class Recommender(private val library: HostLibrary, private val history: History) {
@@ -102,8 +101,7 @@ object Taste {
 
         if (!personal) {
             val fresh = pool.sortedByDescending { createdAt(it) ?: 0 }.take(200).shuffled(random).take(SIZE)
-            add("for_you", "For you", "Recently added and random picks. Play some music and this learns what you like.",
-                MixTopic.GENERAL, fresh)
+            add("for_you", "For you", "New and random picks", MixTopic.GENERAL, fresh)
             return Recommendations(mixes, emptyList(), emptyList(), emptyList(), emptyList(), personal = false)
         }
 
@@ -112,14 +110,14 @@ object Taste {
             if (playedRecently(s, 2)) w *= 0.3
             w
         }
-        val novel = weightedSample(pool.filter { plays(it) == 0L && it !in familiar }, SIZE / 4, random) { s ->
+        val familiarIds = familiar.mapTo(HashSet()) { it.id }
+        val novel = weightedSample(pool.filter { plays(it) == 0L && it.id !in familiarIds }, SIZE / 4, random) { s ->
             0.6 * genreAff(s) + 0.4 * artistAff(s).coerceAtLeast(0.0) + 0.02
         }
-        add("for_you", "For you", "Artists and genres you play, your liked songs, and a few you haven't heard yet",
-            MixTopic.GENERAL, familiar + novel)
+        add("for_you", "For you", "Your artists, genres and likes", MixTopic.GENERAL, familiar + novel)
 
         val top10 = topArtists.take(10).toSet()
-        add("top_artists", "Your top artists", "Only the artists you play most: ${topArtists.take(3).joinToString()}" +
+        add("top_artists", "Your top artists", topArtists.take(3).joinToString() +
             if (topArtists.size > 3) " and more" else "", MixTopic.ARTISTS,
             weightedSample(pool.filter { artistOf(it) in top10 && !playedRecently(it, 1) }, SIZE, random) { s ->
                 1.0 + ln(1.0 + plays(s)) + liked(s)
@@ -138,37 +136,38 @@ object Taste {
 
         for (genre in topGenres.take(4)) {
             val inGenre = pool.filter { genre in genresOf(it) }
-            add("genre:$genre", "$genre mix", "$genre, weighted toward artists you like, with some you haven't heard",
+            add("genre:$genre", "$genre mix", "$genre, mostly artists you like",
                 MixTopic.GENRES, weightedSample(inGenre, SIZE, random) { s ->
                     0.2 + artistAff(s).coerceAtLeast(0.0) + 0.5 * liked(s) + if (plays(s) == 0L) 0.15 else 0.0
                 })
         }
 
         val top15 = topArtists.take(15).toSet()
-        add("deep_cuts", "Deep cuts", "Songs by your favourite artists that you've never played", MixTopic.EXPLORE,
+        add("deep_cuts", "Deep cuts", "Unplayed songs by your favorite artists", MixTopic.EXPLORE,
             pool.filter { artistOf(it) in top15 && plays(it) == 0L }.shuffled(random).take(SIZE))
 
         val topGenreSet = topGenres.take(6).toSet()
         val medianArtist = artistScore.values.sorted().let { if (it.isEmpty()) 0.0 else it[it.size / 2] }
-        add("new_to_you", "New to you", "Unplayed songs in your genres, by artists you rarely or never play", MixTopic.EXPLORE,
+        add("new_to_you", "New to you", "Unplayed songs by artists you rarely play", MixTopic.EXPLORE,
             weightedSample(pool.filter { s ->
                 plays(s) == 0L && genresOf(s).any { it in topGenreSet } && (artistOf(s)?.let { artistScore[it] } ?: 0.0) <= medianArtist
             }, SIZE, random) { s -> 0.1 + genreAff(s) })
 
-        add("fresh", "Fresh for you", "Songs added in the last 45 days that match your taste", MixTopic.EXPLORE,
+        add("fresh", "Fresh for you", "Added in the last 45 days", MixTopic.EXPLORE,
             weightedSample(pool.filter { (createdAt(it) ?: 0) > now - 45 * DAY }, SIZE, random) { s ->
                 0.1 + artistAff(s).coerceAtLeast(0.0) + genreAff(s)
             })
 
-        add("rediscover", "Rediscover", "Songs you played a lot, but not in the last two months", MixTopic.REDISCOVER,
+        add("rediscover", "Rediscover", "Not played in two months", MixTopic.REDISCOVER,
             pool.filter { plays(it) >= 3 && playedAt(it)?.let { at -> now - at > 60 * DAY } == true }
                 .sortedByDescending { plays(it) }.take(SIZE * 2).shuffled(random).take(SIZE))
 
         val loved = pool.filter { it.stats.liked == true || (it.stats.rating ?: 0) >= 4 }
         if (loved.isNotEmpty()) {
             val lovedArtists = loved.mapNotNull { artistOf(it) }.toSet()
-            val alike = weightedSample(pool.filter { it !in loved && artistOf(it) in lovedArtists }, SIZE / 4, random) { s -> 0.1 + artistAff(s).coerceAtLeast(0.0) }
-            add("liked", "Liked songs mix", "Your liked and highly rated songs, with a few others by the same artists",
+            val lovedIds = loved.mapTo(HashSet()) { it.id }
+            val alike = weightedSample(pool.filter { it.id !in lovedIds && artistOf(it) in lovedArtists }, SIZE / 4, random) { s -> 0.1 + artistAff(s).coerceAtLeast(0.0) }
+            add("liked", "Liked songs mix", "Liked and top-rated songs, plus a few more",
                 MixTopic.LIKED, loved.shuffled(random).take(SIZE * 3 / 4) + alike, min = 5)
         }
 
@@ -189,7 +188,7 @@ object Taste {
             if (w <= 0.0) null else item to random.nextDouble().pow(1.0 / w)
         }.sortedByDescending { it.second }.take(n).map { it.first }
 
-        fun spread(songs: List<Track>, random: Random): List<Track> {
+    fun spread(songs: List<Track>, random: Random): List<Track> {
         val pool = songs.distinctBy { it.id }.shuffled(random).toMutableList()
         val out = mutableListOf<Track>()
         while (pool.isNotEmpty()) {

@@ -85,4 +85,5 @@ interface Registry {
     fun sync(task: SyncTask)
     fun share(handler: ShareHandler)
     fun service(name: String, handler: suspend (kotlinx.serialization.json.JsonObject) -> kotlinx.serialization.json.JsonObject?)
+    fun notices(notices: kotlinx.coroutines.flow.Flow<List<Notice>>) {}
 }

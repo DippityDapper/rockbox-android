@@ -4,7 +4,6 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import app.dippd.music.data.db.DownloadDao
 import app.dippd.music.library.LibraryService
 import app.dippd.rockbox.sdk.Artwork
 import app.dippd.rockbox.sdk.Collection
@@ -19,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 class LibraryTree(
     private val library: LibraryService,
-    private val downloads: DownloadDao,
+    private val downloaded: suspend () -> List<Track>,
     private val artworkUri: (Artwork) -> Uri?,
     private val hasMixes: () -> Boolean = { false },
     private val mixes: suspend () -> List<Pair<String, Mix>> = { emptyList() },
@@ -31,11 +30,11 @@ class LibraryTree(
     suspend fun children(parentId: String): List<MediaItem> = when (parentId) {
         ROOT -> buildList {
             add(folder(DOWNLOADED, "Downloaded", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED))
-            add(folder(DEVICE, "On this phone", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED))
+            add(folder(DEVICE, "Local files", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED))
             if (hasMixes()) add(folder(MIXES, "Mixes", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS))
             library.roots().filter { it.id.key in AUTO_ROOTS }.forEach { add(browsable(it)) }
         }
-        DOWNLOADED -> downloads.doneNow().mapNotNull { it.track() }.map { MediaItems.track(it) }
+        DOWNLOADED -> downloaded().map { MediaItems.track(it) }
         DEVICE -> library.local.tracks().take(500).map { MediaItems.track(it) }
         MIXES -> loadMixes().map { (key, mix) -> mixItem(key, mix) }
         else -> if (parentId.startsWith(MIX_PREFIX)) {

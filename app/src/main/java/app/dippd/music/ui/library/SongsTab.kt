@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,11 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.dippd.music.library.SongIndex
 import app.dippd.music.library.SongList
 import app.dippd.music.library.SongSort
 import app.dippd.music.ui.common.PlayShuffleButtons
@@ -65,12 +68,15 @@ import app.dippd.rockbox.sdk.ui.ErrorBox
 import app.dippd.rockbox.sdk.ui.LoadingBox
 import app.dippd.rockbox.sdk.ui.friendlyMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 
 class AllSongsViewModel(private val load: suspend (Page) -> PageOf<Item>) : ViewModel() {
@@ -79,6 +85,7 @@ class AllSongsViewModel(private val load: suspend (Page) -> PageOf<Item>) : View
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
     private var job: Job? = null
+    val index = SongIndex()
 
     init {
         reload()
@@ -124,16 +131,24 @@ fun SongsTab(folder: ItemId) {
     var query by rememberSaveable { mutableStateOf("") }
     val sort = prefs.songSort
     val reversed = prefs.songSortReversed
-    val visible = remember(state.songs, query, sort, reversed) { SongList.apply(state.songs, query, sort, reversed) }
+    var search by remember { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) delay(SEARCH_DELAY_MS)
+        search = query
+    }
+    val shown by produceState<List<Track>?>(null, state.songs, search, sort, reversed) {
+        value = withContext(Dispatchers.Default) { SongList.applyKeys(vm.index.keys(state.songs), search, sort, reversed) }
+    }
+    val visible = shown.orEmpty()
     val list = rememberLazyListState()
-    LaunchedEffect(query, sort, reversed) { list.scrollToItem(0) }
+    LaunchedEffect(search, sort, reversed) { list.scrollToItem(0) }
     fun setSort(next: SongSort, flip: Boolean) = scope.launch { container.prefs.update { it.copy(songSort = next, songSortReversed = flip) } }
 
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search songs, artists or albums") },
+            placeholder = { Text("Search songs", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = if (query.isNotEmpty()) ({ IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear search") } }) else null,
             singleLine = true,
@@ -145,22 +160,22 @@ fun SongsTab(folder: ItemId) {
             SortControls(sort, reversed, onChange = { next, flip -> setSort(next ?: SongSort.TITLE, flip) })
             Spacer(Modifier.weight(1f))
             if (state.loading && state.songs.isNotEmpty()) CircularProgressIndicator(Modifier.size(16.dp).padding(end = 4.dp), strokeWidth = 2.dp)
-            Text(countText(visible.size, state.songs.size, query.isNotBlank()), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
+            Text(countText(visible.size, state.songs.size, search.isNotBlank()), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
         }
 
         PullToRefreshBox(isRefreshing = false, onRefresh = { vm.reload() }, modifier = Modifier.fillMaxSize()) {
             when {
-                state.songs.isEmpty() && state.loading -> LoadingBox()
+                (state.songs.isEmpty() && state.loading) || (shown == null && state.songs.isNotEmpty()) -> LoadingBox()
                 state.songs.isEmpty() && state.error != null -> ErrorBox(state.error!!, onRetry = { vm.reload() })
                 state.songs.isEmpty() -> EmptyBox("No songs yet")
                 else -> LazyColumn(state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
                     if (visible.isNotEmpty()) item(key = "play") { PlayShuffleButtons(visible, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                     state.error?.let { error ->
                         item(key = "error") {
-                            Text("Couldn't load every song: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                            Text("Some songs didn't load: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
                         }
                     }
-                    if (visible.isEmpty()) item(key = "none") { EmptyBox("No songs match “${query.trim()}”") }
+                    if (visible.isEmpty()) item(key = "none") { EmptyBox("No songs match “${search.trim()}”") }
                     trackItems(visible, container, keyPrefix = "songs")
                 }
             }
@@ -168,7 +183,9 @@ fun SongsTab(folder: ItemId) {
     }
 }
 
+private const val SEARCH_DELAY_MS = 250L
+
 private fun countText(shown: Int, total: Int, filtered: Boolean): String {
     val n = NumberFormat.getIntegerInstance()
-    return if (filtered) "${n.format(shown)} of ${n.format(total)}" else "${n.format(total)} songs"
+    return if (filtered) "${n.format(shown)} of ${n.format(total)}" else if (total == 1) "1 song" else "${n.format(total)} songs"
 }

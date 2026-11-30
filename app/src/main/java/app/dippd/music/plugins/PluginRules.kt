@@ -16,4 +16,25 @@ object PluginRules {
 
     fun isTrusted(fingerprint: String?, hostFingerprint: String?, trustedFingerprint: String?): Boolean =
         fingerprint != null && (fingerprint == hostFingerprint || fingerprint == trustedFingerprint)
+
+    fun unmetRequirements(loaded: Map<String, Set<String>>): Map<String, List<String>> {
+        val active = loaded.keys.toMutableSet()
+        val dropped = mutableListOf<String>()
+        while (true) {
+            val missing = active.filter { id -> loaded[id].orEmpty().any { it !in active } }
+            if (missing.isEmpty()) break
+            dropped += missing
+            active.removeAll(missing.toSet())
+        }
+        return dropped.associateWith { id -> loaded[id].orEmpty().filter { it !in active } }
+    }
+
+    fun readyToReturn(waiting: Map<String, Set<String>>, active: Set<String>): Set<String> =
+        waiting.filterValues { needs -> needs.all { it in active } }.keys
+
+    fun needsText(names: List<String>): String = when (names.size) {
+        0 -> "Needs another plugin."
+        1 -> "Needs the ${names[0]} plugin."
+        else -> "Needs the ${names.dropLast(1).joinToString(", ")} and ${names.last()} plugins."
+    }
 }

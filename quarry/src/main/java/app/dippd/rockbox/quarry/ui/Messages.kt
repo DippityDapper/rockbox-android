@@ -8,7 +8,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 
-data class UiMessage(val text: String, val actionLabel: String? = null, val onAction: (() -> Unit)? = null)
+data class UiMessage(val text: String)
 
 val LocalShowMessage = staticCompositionLocalOf<(UiMessage) -> Unit> { { Quarry.core.ctx.ui.showMessage(it.text) } }
 
@@ -16,8 +16,8 @@ class MessageQueue {
     private val channel = Channel<UiMessage>(Channel.BUFFERED)
     val flow: Flow<UiMessage> = channel.receiveAsFlow()
 
-    fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-        channel.trySend(UiMessage(text, actionLabel, onAction))
+    fun show(text: String) {
+        channel.trySend(UiMessage(text))
     }
 }
 

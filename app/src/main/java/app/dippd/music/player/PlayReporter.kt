@@ -150,7 +150,10 @@ class PlayReporter(
 
     suspend fun flushPending() {
         val byId = listeners().associateBy { it.id }
-        for (d in deliveries.pending()) {
+        if (byId.isEmpty()) return
+        val failures = mutableMapOf<String, Int>()
+        for (d in deliveries.pendingFor(byId.keys.toList())) {
+            if ((failures[d.listenerId] ?: 0) >= MAX_FAILURES_PER_FLUSH) continue
             val listener = byId[d.listenerId] ?: continue
             val play = plays.get(d.playId)
             val track = play?.track()
@@ -159,8 +162,18 @@ class PlayReporter(
                 continue
             }
             val ok = runCatching { withTimeoutOrNull(15_000) { listener.onCounted(PlayInfo(track, play.playedAt, play.listenedMs)) } == true }.getOrDefault(false)
-            if (!ok) break
-            deliveries.delete(d.playId, d.listenerId)
+            if (ok) {
+                deliveries.delete(d.playId, d.listenerId)
+                failures[d.listenerId] = 0
+                continue
+            }
+            if (d.attempts + 1 >= MAX_ATTEMPTS) deliveries.delete(d.playId, d.listenerId) else deliveries.upsert(d.copy(attempts = d.attempts + 1))
+            failures[d.listenerId] = (failures[d.listenerId] ?: 0) + 1
         }
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 10
+        const val MAX_FAILURES_PER_FLUSH = 3
     }
 }

@@ -2,6 +2,7 @@ package app.dippd.rockbox.quarry.api
 
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerializationException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.HttpException
@@ -26,7 +27,13 @@ class ApiException(
     val retryAfterSeconds: Int? = null,
 ) : Exception(message)
 
-fun parseApiError(status: Int, body: String?, fallback: String = "HTTP $status"): ApiException {
+class LocalFileException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+const val BAD_RESPONSE = "The server sent an unexpected answer. It may need an update."
+
+fun serverError(status: Int): String = "Server error ($status)"
+
+fun parseApiError(status: Int, body: String?, fallback: String = serverError(status)): ApiException {
     val parsed = body?.takeIf { it.isNotBlank() }?.let {
         runCatching { QJson.decodeFromString(ErrorOut.serializer(), it).error }.getOrNull()
     }
@@ -39,14 +46,18 @@ fun parseApiError(status: Int, body: String?, fallback: String = "HTTP $status")
     }
 }
 
-fun Throwable.toApiException(): Exception = when (this) {
+fun Throwable.toApiException(): ApiException = when (this) {
     is ApiException -> this
-    is HttpException -> parseApiError(code(), response()?.errorBody()?.string(), "HTTP ${code()} ${message()}")
-    is IOException -> ApiException(0, "network", "Can't reach the server (${this.message ?: javaClass.simpleName})")
-    else -> ApiException(0, "client", this.message ?: javaClass.simpleName)
+    is HttpException -> parseApiError(code(), runCatching { response()?.errorBody()?.string() }.getOrNull())
+    is LocalFileException -> ApiException(0, "local", message ?: "Couldn't use the file on this phone")
+    is IOException -> ApiException(0, "network", "Can't reach the server")
+    is SerializationException -> ApiException(0, "bad_response", BAD_RESPONSE)
+    else -> ApiException(0, "client", message?.takeIf { it.isNotBlank() && !it.looksTechnical() } ?: "Something went wrong")
 }
 
-val Throwable.userMessage: String get() = toApiException().message ?: "Something went wrong"
+private fun String.looksTechnical(): Boolean = length > 200 || "Exception" in this || "JSON input" in this
+
+val Throwable.userMessage: String get() = toApiException().message
 
 suspend fun <T> apiCall(block: suspend () -> T): Result<T> = try {
     Result.success(block())

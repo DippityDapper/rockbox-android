@@ -49,9 +49,9 @@ object MediaItems {
 
     fun tracks(tracks: List<Track>): List<MediaItem> = tracks.map { track(it) }
 
-    fun trackOf(item: MediaItem?): Track? = item?.mediaMetadata?.extras?.getString(EXTRA_TRACK)?.let {
-        runCatching { AppJson.decodeFromString(Track.serializer(), it) }.getOrNull()
-    }
+    fun trackOf(item: MediaItem?): Track? = item?.mediaMetadata?.extras?.getString(EXTRA_TRACK)?.let { decodeTrack(it) }
+
+    fun decodeTrack(json: String): Track? = runCatching { AppJson.decodeFromString(Track.serializer(), json) }.getOrNull()
 
     fun idOf(item: MediaItem?): ItemId? = item?.mediaId?.let { ItemId.parse(it) }
 

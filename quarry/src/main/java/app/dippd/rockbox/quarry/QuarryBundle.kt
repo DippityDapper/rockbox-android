@@ -1,5 +1,6 @@
 package app.dippd.rockbox.quarry
 
+import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.foundation.clickable
@@ -41,6 +42,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,38 +53,51 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.rockbox.quarry.api.ApiException
+import app.dippd.rockbox.quarry.api.LocalFileException
 import app.dippd.rockbox.quarry.api.ProviderOut
 import app.dippd.rockbox.quarry.api.QJson
 import app.dippd.rockbox.quarry.api.SearchResultOut
 import app.dippd.rockbox.quarry.api.apiCall
+import app.dippd.rockbox.quarry.api.userMessage
 import app.dippd.rockbox.quarry.data.ServerEvent
 import app.dippd.rockbox.quarry.ui.AdminScreen
+import app.dippd.rockbox.quarry.ui.DOWNLOADS_OFF
 import app.dippd.rockbox.quarry.ui.DiscoverySourceChips
 import app.dippd.rockbox.quarry.ui.DownloadSheet
 import app.dippd.rockbox.quarry.ui.DownloadTarget
 import app.dippd.rockbox.quarry.ui.DownloadsScreen
+import app.dippd.rockbox.quarry.ui.InitialQuery
 import app.dippd.rockbox.quarry.ui.ListenTogetherScreen
+import app.dippd.rockbox.quarry.ui.LoadNote
+import app.dippd.rockbox.quarry.ui.Note
 import app.dippd.rockbox.quarry.ui.OnlineMixScreen
 import app.dippd.rockbox.quarry.ui.PeopleScreen
 import app.dippd.rockbox.quarry.ui.ProvidersScreen
-import app.dippd.rockbox.quarry.ui.providerNames
 import app.dippd.rockbox.quarry.ui.QuarrySetup
 import app.dippd.rockbox.quarry.ui.ResultRow
+import app.dippd.rockbox.quarry.ui.SIGN_IN_EXPIRED
+import app.dippd.rockbox.quarry.ui.SIGN_IN_HINT
 import app.dippd.rockbox.quarry.ui.SearchScreen
 import app.dippd.rockbox.quarry.ui.ServerFeaturesScreen
+import app.dippd.rockbox.quarry.ui.SignInExpiredRow
 import app.dippd.rockbox.quarry.ui.SmartPlaylistScreen
 import app.dippd.rockbox.quarry.ui.SongRef
 import app.dippd.rockbox.quarry.ui.SuggestionDetailScreen
 import app.dippd.rockbox.quarry.ui.SuggestionsScreen
 import app.dippd.rockbox.quarry.ui.TagEditorScreen
+import app.dippd.rockbox.quarry.ui.providerNames
 import app.dippd.rockbox.sdk.AcquireTarget
 import app.dippd.rockbox.sdk.Acquirer
 import app.dippd.rockbox.sdk.Connection
+import app.dippd.rockbox.sdk.ConnectionDraft
 import app.dippd.rockbox.sdk.ConnectionType
 import app.dippd.rockbox.sdk.HostUi
+import app.dippd.rockbox.sdk.Item
 import app.dippd.rockbox.sdk.Lrc
 import app.dippd.rockbox.sdk.Lyrics
 import app.dippd.rockbox.sdk.LyricsProvider
+import app.dippd.rockbox.sdk.Notice
+import app.dippd.rockbox.sdk.NoticeAction
 import app.dippd.rockbox.sdk.Placement
 import app.dippd.rockbox.sdk.Plugin
 import app.dippd.rockbox.sdk.PluginBundle
@@ -105,9 +120,11 @@ import app.dippd.rockbox.sdk.ui.SectionTitle
 import app.dippd.rockbox.sdk.ui.SettingsHeader
 import app.dippd.rockbox.sdk.ui.SwitchRow
 import app.dippd.rockbox.sdk.ui.UrlImage
+import app.dippd.rockbox.sdk.ui.songCount
 import app.dippd.rockbox.sdk.vector
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -117,6 +134,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import okio.source
+import java.util.Locale
 
 class QuarryBundle : PluginBundle {
     override fun plugins(): List<Plugin> = listOf(QuarryCorePlugin(), QuarryDownloadsPlugin(), QuarryDiscoveryPlugin(), QuarryTogetherPlugin(), QuarryToolsPlugin())
@@ -128,32 +146,40 @@ private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)
 
 private val LINK = Regex("https?://\\S+")
 
+private const val UPLOAD_KEY = "upload"
+
+private fun QuarryCore.downloadsAllowed(): Boolean = features.value?.downloadsEnabled != false
+
+private fun HostUi.openSignIn() = openPlugin(QuarryCore.CORE, "sign-in")
+
 class QuarryCorePlugin : Plugin {
     override val info = PluginInfo(
-        id = "quarry",
+        id = QuarryCore.CORE,
         name = "Quarry",
-        summary = "Connects to your Quarry server, next to Navidrome. The other Quarry plugins need this one.",
+        summary = "Connects to your Quarry server. The other Quarry plugins need it.",
         version = "1.0",
         requires = setOf("navidrome"),
         usesNetwork = true,
     )
 
+    private var core: QuarryCore? = null
+
     override fun onCreate(ctx: PluginContext, registry: Registry) {
-        Quarry.core = QuarryCore(ctx)
-        val core = Quarry.core
+        val core = QuarryCore(ctx).also { this.core = it }
+        Quarry.core = core
         registry.connectionType(object : ConnectionType {
             override val id = QuarryCore.TYPE
             override val label = "Quarry (with Navidrome)"
-            override val summary = "Your Navidrome server plus Quarry: online search, downloads, discovery and library tools."
+            override val summary = "Navidrome plus online search, downloads and discovery."
             override val icon = ctx.android.resources.vector(R.drawable.ic_quarry)
 
             @Composable
             override fun Setup(scope: SetupScope) = QuarrySetup(scope)
 
-            override suspend fun onRemoved(connection: Connection) {
-                runCatching { core.musicApi.logout() }
-                ctx.connections.setSecrets(connection.id, emptyMap())
-            }
+            override suspend fun onRemoved(connection: Connection) = core.logout(connection)
+        })
+        registry.notices(core.sessionExpired.map { expired ->
+            if (expired) listOf(Notice("signin", "Quarry sign-in expired.", NoticeAction.Open("sign-in", "Sign in again"), urgent = true)) else emptyList()
         })
         registry.lyrics(object : LyricsProvider {
             override val id = "lrclib"
@@ -170,58 +196,99 @@ class QuarryCorePlugin : Plugin {
         registry.sync(object : SyncTask {
             override val id = "server"
             override val label = "Quarry server"
-            override val summary = "Your account, server switches and libraries"
+            override val summary = "Account and server settings"
 
             override suspend fun run(ctx: TaskContext): TaskResult {
-                if (!core.hasService) return TaskResult(false, "Not signed in to Quarry")
-                core.refreshMe()
-                return if (core.me.value != null) TaskResult(true, "Up to date") else TaskResult(false, "Couldn't reach Quarry")
+                if (!core.hasService) return TaskResult(false, if (core.connection.value == null) "Not signed in" else SIGN_IN_EXPIRED)
+                return core.refreshMe().fold({ TaskResult(true, "Up to date") }, { TaskResult(false, it.userMessage) })
             }
         })
-        registry.slot(Slot.SettingsPage(id = "quarry", title = "Quarry", summary = "What this phone uses, search providers, server switches and tools") { scope -> QuarrySettings(core, scope) })
+        registry.slot(Slot.SettingsPage(id = "quarry", title = "Quarry", summary = "Features, sources and tools") { scope -> QuarrySettings(core, scope) })
         registry.slot(Slot.Screen(id = "features", title = "Server features") { scope, _ -> ServerFeaturesScreen(onBack = { scope.back() }, onProviders = { scope.ui.open("providers") }) })
         registry.slot(Slot.Screen(id = "providers", title = "Search providers") { scope, _ -> ProvidersScreen(onBack = { scope.back() }) })
+        registry.slot(Slot.Screen(id = "sign-in", title = "Sign in to Quarry") { scope, _ -> SignInScreen(core, ctx, scope) })
+    }
+
+    override fun onDestroy() {
+        core?.close()
+        core = null
+    }
+
+    @Composable
+    private fun SignInScreen(core: QuarryCore, ctx: PluginContext, scope: ScreenScope) {
+        val current = remember { core.connection.value }
+        val setup = remember(current) {
+            object : SetupScope {
+                override val ui: HostUi = scope.ui
+                override val existing: Connection? = current
+                override suspend fun save(draft: ConnectionDraft): Connection = ctx.connections.save(QuarryCore.TYPE, draft)
+                override fun done() = scope.back()
+                override fun cancel() = scope.back()
+            }
+        }
+        QuarrySetup(setup)
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun QuarrySettings(core: QuarryCore, scope: ScreenScope) {
         val connection by core.connection.collectAsStateWithLifecycle()
+        val signedIn by core.signedIn.collectAsStateWithLifecycle()
         val me by core.me.collectAsStateWithLifecycle()
         val features by core.features.collectAsStateWithLifecycle()
+        val meFailed by core.meFailed.collectAsStateWithLifecycle()
         val off by core.phone.off.collectAsStateWithLifecycle()
         val sourcesOff by core.phone.sourcesOff.collectAsStateWithLifecycle()
         val discoverySources by core.discoverySources.collectAsStateWithLifecycle()
+        val plugins by core.plugins.collectAsStateWithLifecycle()
         var providers by remember { mutableStateOf<List<ProviderOut>?>(null) }
-        LaunchedEffect(connection?.id) {
-            if (connection == null || !core.hasService) return@LaunchedEffect
+        var providersFailed by remember { mutableStateOf(false) }
+        var attempt by remember { mutableIntStateOf(0) }
+        LaunchedEffect(connection?.id, signedIn, attempt) {
+            if (connection == null || !signedIn) return@LaunchedEffect
+            providersFailed = false
             core.refreshMe()
-            providers = apiCall { core.musicApi.providers() }.getOrNull()
+            apiCall { core.musicApi.providers() }
+                .onSuccess { providers = it }
+                .onFailure { providersFailed = true }
             if (PhoneFeature.DISCOVERY.onServer(core.features.value)) core.loadDiscoverySources()
         }
         Scaffold(topBar = { TopAppBar(title = { Text("Quarry") }, navigationIcon = { BackButton({ scope.back() }) }) }) { padding ->
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
-                if (connection == null || !core.hasService) {
-                    Note("Not signed in. Add a “Quarry (with Navidrome)” connection in Settings › Connections.")
+                if (connection == null) {
+                    Note(SIGN_IN_HINT)
                     return@Column
                 }
-                Text("${me?.user?.username ?: ""} · ${core.url().orEmpty().substringAfter("://")}", modifier = Modifier.padding(16.dp))
+                if (!signedIn) {
+                    SignInExpiredRow { scope.ui.open("sign-in") }
+                    return@Column
+                }
+                Text(
+                    listOfNotNull(me?.user?.username, core.url()?.substringAfter("://")).joinToString(" · "),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(16.dp),
+                )
 
                 SettingsHeader("On this phone")
-                Note("These change only this phone. Your other phones and everyone else on the server keep their own choices.")
-                PhoneFeature.entries.forEach { feature ->
-                    val server = feature.onServer(features)
-                    SwitchRow(
-                        feature.title,
-                        server && feature !in off,
-                        { core.phone.set(feature, it) },
-                        when {
-                            server -> feature.summary
-                            core.isAdmin -> "Off on the server for everyone. Turn it on in Server features first."
-                            else -> "Off on the server for everyone. Only an admin can turn it on."
-                        },
-                        enabled = server,
-                    )
+                Note("Only affects this phone.")
+                if (features == null) {
+                    LoadNote(failed = meFailed) { attempt++ }
+                } else {
+                    PhoneFeature.entries.forEach { feature ->
+                        val server = feature.onServer(features)
+                        SwitchRow(
+                            feature.title,
+                            server && feature !in off,
+                            { core.phone.set(feature, it) },
+                            when {
+                                server -> feature.summary
+                                core.isAdmin -> "Off on the server. Turn it on in Server features."
+                                else -> "Off on the server. Ask an admin."
+                            },
+                            enabled = server,
+                        )
+                    }
                 }
 
                 SettingsHeader("Sources on this phone")
@@ -229,96 +296,97 @@ class QuarryCorePlugin : Plugin {
                 val discovering = PhoneFeature.DISCOVERY.onServer(features) && PhoneFeature.DISCOVERY !in off
                 val sources = phoneSources(providers.takeIf { searching }, discoverySources.takeIf { discovering })
                 when {
-                    providers == null && searching -> Note("Loading…")
-                    sources.isEmpty() -> Note("The server has no sources turned on.")
+                    providers == null && searching -> LoadNote(failed = providersFailed, failedText = "Couldn't load the sources.") { attempt++ }
+                    sources.isEmpty() -> Note("No sources are on.")
                     else -> {
-                        Note("A source that's off here isn't used by this phone for search or recommendations. Links you paste or share still work.")
+                        Note("Sources turned off here aren't used for search or recommendations. Shared links still work.")
                         sources.forEach { source ->
                             providerNames[source.id] = source.name
                             SwitchRow(source.name, source.id !in sourcesOff, { core.phone.setSource(source.id, it) }, source.summary)
                         }
                     }
                 }
-                Note("To remove online search and the Downloads tab from this phone completely, turn off “Quarry downloads” in Settings › Plugins.")
+                Note("To hide online search and Downloads, turn off Quarry downloads in Settings › Plugins.")
 
                 SettingsHeader("For everyone on the server")
                 LinkRow(
                     "Server features",
-                    if (core.isAdmin) "Downloads, providers, tag cleanup and lookups for everyone" else "What the server allows. Only admins can change these.",
+                    if (core.isAdmin) "What the server allows" else "What the server allows. Admins only.",
                     Icons.Default.Tune,
                 ) { scope.ui.open("features") }
                 if (core.isAdmin) {
-                    LinkRow("Search providers", "Which providers the server offers, and their settings", Icons.Default.Search) { scope.ui.open("providers") }
+                    LinkRow("Search providers", "Providers and their settings", Icons.Default.Search) { scope.ui.open("providers") }
                 }
 
-                SettingsHeader("Tools")
-                if (PhoneFeature.FIXES.onServer(features) && PhoneFeature.FIXES !in off) {
-                    LinkRow("Fixes inbox", "Review suggested tag fixes", Icons.Default.AutoFixHigh) { scope.ui.openPlugin("quarry-tools", "fixes") }
+                val tools = QuarryCore.TOOLS in plugins
+                val together = QuarryCore.TOGETHER in plugins && PhoneFeature.TOGETHER !in off
+                if (tools || together) SettingsHeader("Tools")
+                if (tools && PhoneFeature.FIXES.onServer(features) && PhoneFeature.FIXES !in off) {
+                    LinkRow("Fixes", "Review suggested tag fixes", Icons.Default.AutoFixHigh) { scope.ui.openPlugin(QuarryCore.TOOLS, "fixes") }
                 }
-                LinkRow("Smart playlists", "Playlists that fill themselves from rules", Icons.Default.Tune) { scope.ui.openPlugin("quarry-tools", "smart-playlist") }
-                if (PhoneFeature.TOGETHER !in off) {
-                    LinkRow("Listen together", "Play in sync with friends", Icons.Default.Groups) { scope.ui.openPlugin("quarry-together", "together") }
+                if (tools) {
+                    LinkRow("Smart playlists", "Playlists built from rules", Icons.Default.Tune) { scope.ui.openPlugin(QuarryCore.TOOLS, "smart-playlist") }
                 }
-                if (core.isAdmin) {
-                    LinkRow("People", "Accounts for family and friends, and their libraries", Icons.Default.Group) { scope.ui.openPlugin("quarry-tools", "people") }
-                    LinkRow("Admin", "yt-dlp updates, cookies, AI, service keys", Icons.Default.AdminPanelSettings) { scope.ui.openPlugin("quarry-tools", "admin") }
+                if (together) {
+                    LinkRow("Listen together", "Listen in sync with friends", Icons.Default.Groups) { scope.ui.openPlugin(QuarryCore.TOGETHER, "together") }
+                }
+                if (tools && core.isAdmin) {
+                    LinkRow("People", "Accounts and libraries", Icons.Default.Group) { scope.ui.openPlugin(QuarryCore.TOOLS, "people") }
+                    LinkRow("Admin", "yt-dlp, cookies, AI and service keys", Icons.Default.AdminPanelSettings) { scope.ui.openPlugin(QuarryCore.TOOLS, "admin") }
                 }
             }
         }
     }
-
-}
-
-@Composable
-private fun Note(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
 }
 
 class QuarryDownloadsPlugin : Plugin {
     override val info = PluginInfo(
-        id = "quarry-downloads",
+        id = QuarryCore.DOWNLOADS,
         name = "Quarry downloads",
-        summary = "Search YouTube, SoundCloud and other providers, and download to your library or this phone. Adds the Downloads tab and share-menu downloads.",
+        summary = "Search YouTube, SoundCloud and more. Download to your library or this phone.",
         version = "1.0",
-        requires = setOf("quarry"),
+        requires = setOf(QuarryCore.CORE),
         usesNetwork = true,
         outsideServices = listOf("YouTube", "YouTube Music", "SoundCloud", "Internet Archive (if on)"),
     )
 
+    private var core: QuarryCore? = null
+
     override fun onCreate(ctx: PluginContext, registry: Registry) {
-        val core = Quarry.core
+        val core = Quarry.core.also { this.core = it }
+        core.pluginOn(info.id, true)
         ctx.scope.launch { notifyFinishedJobs(ctx, core) }
         registry.slot(Slot.NavEntry(id = "downloads", label = "Downloads", icon = Icons.Default.CloudDownload, screen = "downloads", order = 50))
         registry.slot(Slot.Screen(id = "downloads", title = "Downloads") { scope, _ ->
-            Gate(core, scope) { DownloadsScreen(onOpenSuggestion = { scope.ui.openPlugin("quarry-tools", "fix", args("id" to it)) }) }
+            Gate(core, scope, "Downloads") {
+                val plugins by core.plugins.collectAsStateWithLifecycle()
+                DownloadsScreen(
+                    onOpenSuggestion = if (QuarryCore.TOOLS in plugins) { id -> scope.ui.openPlugin(QuarryCore.TOOLS, "fix", args("id" to id)) } else null,
+                )
+            }
         })
         registry.slot(Slot.Screen(id = "search", title = "Search online") { scope, a ->
-            Gate(core, scope) {
-                remember(a) { app.dippd.rockbox.quarry.ui.InitialQuery.value = a.str("q").orEmpty(); 0 }
+            Gate(core, scope, "Search online") {
+                remember(a) { InitialQuery.value = a.str("q").orEmpty(); 0 }
                 SearchScreen(onDownload = { t -> openSheet(scope.ui, t) }, onBack = { scope.back() })
             }
         })
-        registry.slot(Slot.Screen(id = "download", title = "Download") { scope, a -> DownloadScreen(core, scope, a) })
+        registry.slot(Slot.Screen(id = "download", title = "Download") { scope, a -> DownloadScreen(scope, a) })
         registry.slot(Slot.Tab(id = "online", area = TabArea.SEARCH, label = "Online", order = 10) { scope -> OnlineSearchTab(core, scope) })
         registry.share(object : ShareHandler {
             override val id = "download"
             override val label = "Download with Quarry"
-            override fun accepts(text: String) = core.hasService && LINK.containsMatchIn(text)
-            override suspend fun handle(text: String, ui: HostUi) = ui.openPlugin("quarry-downloads", "download", args("share" to text))
+            override fun accepts(text: String) = core.hasService && core.downloadsAllowed() && LINK.containsMatchIn(text)
+            override suspend fun handle(text: String, ui: HostUi) = ui.openPlugin(QuarryCore.DOWNLOADS, "download", args("share" to text))
         })
         registry.acquirer(object : Acquirer {
             override val id = "quarry"
             override val label = "Download with Quarry"
-            override fun accepts(target: AcquireTarget) = core.hasService
+            override fun accepts(target: AcquireTarget) = core.hasService && core.downloadsAllowed()
             override suspend fun acquire(target: AcquireTarget, ui: HostUi) {
                 when (target) {
-                    is AcquireTarget.Link -> ui.openPlugin("quarry-downloads", "download", args("share" to target.url))
-                    is AcquireTarget.Hit -> ui.openPlugin("quarry-downloads", "download", args("share" to (target.hit.url ?: target.hit.title)))
+                    is AcquireTarget.Link -> ui.openPlugin(QuarryCore.DOWNLOADS, "download", args("share" to target.url))
+                    is AcquireTarget.Hit -> ui.openPlugin(QuarryCore.DOWNLOADS, "download", args("share" to (target.hit.url ?: target.hit.title)))
                 }
             }
         })
@@ -329,20 +397,25 @@ class QuarryDownloadsPlugin : Plugin {
                 icon = Icons.Default.CloudUpload,
                 placements = setOf(Placement.SONG_MENU),
                 appliesTo = { it.id.source == "local" && core.hasService && core.enabled(PhoneFeature.UPLOADS) },
-            ) { scope, items -> upload(core, scope.ui, items.filterIsInstance<Track>()) },
+            ) { _, items -> startUpload(core, ctx, items.filterIsInstance<Track>()) },
         )
+    }
+
+    override fun onDestroy() {
+        core?.pluginOn(info.id, false)
+        core = null
     }
 
     private fun openSheet(ui: HostUi, target: DownloadTarget) {
         when (target) {
-            is DownloadTarget.FromResult -> ui.openPlugin("quarry-downloads", "download", args("result" to QJson.encodeToString(SearchResultOut.serializer(), target.result)))
-            is DownloadTarget.FromLink -> ui.openPlugin("quarry-downloads", "download", args("link" to target.url, "title" to target.title, "playlist" to target.isPlaylist.toString()))
-            is DownloadTarget.FromShare -> ui.openPlugin("quarry-downloads", "download", args("share" to target.text))
+            is DownloadTarget.FromResult -> ui.openPlugin(QuarryCore.DOWNLOADS, "download", args("result" to QJson.encodeToString(SearchResultOut.serializer(), target.result)))
+            is DownloadTarget.FromLink -> ui.openPlugin(QuarryCore.DOWNLOADS, "download", args("link" to target.url, "title" to target.title, "playlist" to target.isPlaylist.toString()))
+            is DownloadTarget.FromShare -> ui.openPlugin(QuarryCore.DOWNLOADS, "download", args("share" to target.text))
         }
     }
 
     @Composable
-    private fun DownloadScreen(core: QuarryCore, scope: ScreenScope, a: JsonObject) {
+    private fun DownloadScreen(scope: ScreenScope, a: JsonObject) {
         val target = remember(a) {
             when {
                 a.str("result") != null -> DownloadTarget.FromResult(QJson.decodeFromString(SearchResultOut.serializer(), a.str("result")!!))
@@ -356,7 +429,7 @@ class QuarryDownloadsPlugin : Plugin {
                 key = "download-${a.hashCode()}",
                 onDismiss = { scope.back() },
                 onQueued = { job ->
-                    scope.ui.showMessage("Queued: ${job.title ?: "download"}" + if (job.target == "device") " (will be saved to this phone)" else "")
+                    scope.ui.showMessage("Queued: ${job.title ?: "download"}" + if (job.target == "device") " (for this phone)" else "")
                     scope.back()
                 },
             )
@@ -366,78 +439,128 @@ class QuarryDownloadsPlugin : Plugin {
     @Composable
     private fun OnlineSearchTab(core: QuarryCore, scope: SlotScope) {
         val query by scope.searchQuery.collectAsStateWithLifecycle()
+        val connection by core.connection.collectAsStateWithLifecycle()
+        val signedIn by core.signedIn.collectAsStateWithLifecycle()
+        val features by core.features.collectAsStateWithLifecycle()
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!core.hasService) {
-                Text("Sign in to Quarry in Settings › Connections to search online.")
+            if (connection == null) {
+                Text(SIGN_IN_HINT)
                 return@Column
             }
-            Text("Search YouTube Music, YouTube, SoundCloud and other providers, then preview or download into your library.", style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { scope.ui.openPlugin("quarry-downloads", "search", args("q" to query)) }) {
+            if (!signedIn) {
+                SignInExpiredRow { scope.ui.openSignIn() }
+                return@Column
+            }
+            Text(
+                if (features?.downloadsEnabled == false) "$DOWNLOADS_OFF You can still search and preview."
+                else "Search YouTube, SoundCloud and more, then preview or download.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(onClick = { scope.ui.openPlugin(QuarryCore.DOWNLOADS, "search", args("q" to query)) }) {
                 Icon(Icons.Default.TravelExplore, null)
                 Text(if (query.isBlank()) "Search online" else "Search online for “$query”", Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
+}
 
-    private suspend fun upload(core: QuarryCore, ui: HostUi, tracks: List<Track>) {
-        val library = core.me.value?.libraries.orEmpty().firstOrNull { it.writable }
-        if (library == null) {
-            ui.showMessage("You have no library on the server you can add songs to.")
-            return
-        }
-        val resolver = core.ctx.android.contentResolver
-        var ok = 0
-        var lastError: String? = null
-        for (t in tracks) {
-            val uri = Uri.parse("content://media/external/audio/media/${t.id.key}")
-            var name = "${t.title}.audio"
-            var size = -1L
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    name = c.getString(0) ?: name
-                    size = if (c.isNull(1)) -1 else c.getLong(1)
-                }
-            }
-            val type = resolver.getType(uri)?.toMediaTypeOrNull()
-            val body = object : RequestBody() {
-                override fun contentType() = type
-                override fun contentLength() = size
-                override fun writeTo(sink: BufferedSink) {
-                    resolver.openInputStream(uri)!!.source().use { sink.writeAll(it) }
-                }
-            }
-            apiCall { core.musicApi.upload(library.id.toString().toRequestBody(), MultipartBody.Part.createFormData("file", name, body)) }
-                .onSuccess { ok++ }
-                .onFailure { lastError = it.message }
-        }
-        ui.showMessage(if (lastError == null) "Uploaded $ok to ${library.name}" else "Uploaded $ok of ${tracks.size}: $lastError")
+private fun startUpload(core: QuarryCore, ctx: PluginContext, tracks: List<Track>) {
+    if (tracks.isEmpty()) return
+    ctx.ui.showMessage(if (tracks.size == 1) "Uploading “${tracks[0].title}”…" else "Uploading ${songCount(tracks.size)}…")
+    ctx.scope.launch(Dispatchers.IO) { upload(core, ctx.ui, tracks) }
+}
+
+private suspend fun upload(core: QuarryCore, ui: HostUi, tracks: List<Track>) {
+    val refreshed = if (core.me.value == null) core.refreshMe() else Result.success(Unit)
+    val me = core.me.value
+    if (me == null) {
+        ui.showMessage(refreshed.exceptionOrNull()?.userMessage ?: "Couldn't load your libraries.")
+        return
     }
+    val library = me.libraries.firstOrNull { it.writable }
+    if (library == null) {
+        ui.showMessage("No server library you can add songs to.")
+        return
+    }
+    val resolver = core.ctx.android.contentResolver
+    var ok = 0
+    var lastError: String? = null
+    tracks.forEachIndexed { i, t ->
+        ui.notify(UPLOAD_KEY, "Uploading to ${library.name}", "${i + 1} of ${tracks.size}: ${t.title}", i * 100 / tracks.size)
+        apiCall { core.musicApi.upload(library.id.toString().toRequestBody(), audioPart(resolver, t)) }
+            .onSuccess { ok++ }
+            .onFailure { lastError = it.userMessage }
+    }
+    ui.cancelNotification(UPLOAD_KEY)
+    if (ok > 0) core.songsChanged()
+    val error = lastError
+    val text = if (error == null) "Uploaded ${songCount(ok)} to ${library.name}" else "Uploaded $ok of ${tracks.size}. $error"
+    if (ui.appVisible) ui.showMessage(text) else ui.notify(UPLOAD_KEY, if (error == null) "Upload finished" else "Upload didn't finish", text)
+}
+
+private fun unreadable(t: Track) = "Can't read “${t.title}” on this phone."
+
+private fun audioPart(resolver: ContentResolver, t: Track): MultipartBody.Part {
+    val uri = Uri.parse("content://media/external/audio/media/${t.id.key}")
+    var name = "${t.title}.audio"
+    var size = -1L
+    try {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                name = c.getString(0) ?: name
+                size = if (c.isNull(1)) -1 else c.getLong(1)
+            }
+        }
+        (resolver.openInputStream(uri) ?: throw LocalFileException(unreadable(t))).close()
+    } catch (e: LocalFileException) {
+        throw e
+    } catch (e: Exception) {
+        throw LocalFileException(unreadable(t), e)
+    }
+    val type = resolver.getType(uri)?.toMediaTypeOrNull()
+    val body = object : RequestBody() {
+        override fun contentType() = type
+        override fun contentLength() = size
+        override fun writeTo(sink: BufferedSink) {
+            val input = try {
+                resolver.openInputStream(uri)
+            } catch (e: Exception) {
+                throw LocalFileException(unreadable(t), e)
+            } ?: throw LocalFileException(unreadable(t))
+            input.source().use { sink.writeAll(it) }
+        }
+    }
+    return MultipartBody.Part.createFormData("file", name, body)
 }
 
 private const val RECOMMENDED_ON_HOME = 6
 
 class QuarryDiscoveryPlugin : Plugin {
     override val info = PluginInfo(
-        id = "quarry-discovery",
+        id = QuarryCore.DISCOVERY,
         name = "Quarry discovery",
-        summary = "Popular now, new releases from artists you follow, and online mixes of songs you don't have yet (when Discovery is on in Quarry).",
+        summary = "Popular songs, new releases and mixes of music you don't have yet.",
         version = "1.0",
-        requires = setOf("quarry"),
+        requires = setOf(QuarryCore.CORE),
         usesNetwork = true,
         outsideServices = listOf("YouTube Music"),
     )
 
+    private var core: QuarryCore? = null
+
     override fun onCreate(ctx: PluginContext, registry: Registry) {
-        val core = Quarry.core
+        val core = Quarry.core.also { this.core = it }
+        core.pluginOn(info.id, true)
         registry.slot(Slot.HomeSection(id = "online", title = "From the web", order = 30) { scope -> DiscoveryHome(core, scope) })
         registry.slot(Slot.Screen(id = "online-mix", title = "Discover online") { scope, a ->
             Gate(core, scope) {
+                val open = rememberDownloadOpener(core, scope.ui)
                 OnlineMixScreen(
                     a.str("title") ?: "Discover online",
                     a.str("artist"),
                     a.str("song"),
                     onBack = { scope.back() },
-                    onDownload = { r -> scope.ui.openPlugin("quarry-downloads", "download", args("result" to QJson.encodeToString(SearchResultOut.serializer(), r))) },
+                    onDownload = open,
                 )
             }
         })
@@ -455,54 +578,78 @@ class QuarryDiscoveryPlugin : Plugin {
         )
     }
 
+    override fun onDestroy() {
+        core?.pluginOn(info.id, false)
+        core = null
+    }
+
+    @Composable
+    private fun rememberDownloadOpener(core: QuarryCore, ui: HostUi): ((SearchResultOut) -> Unit)? {
+        val plugins by core.plugins.collectAsStateWithLifecycle()
+        val features by core.features.collectAsStateWithLifecycle()
+        if (QuarryCore.DOWNLOADS !in plugins || features?.downloadsEnabled == false) return null
+        return { r -> ui.openPlugin(QuarryCore.DOWNLOADS, "download", args("result" to QJson.encodeToString(SearchResultOut.serializer(), r))) }
+    }
+
     private data class DiscoveryData(val charts: List<SearchResultOut>, val releases: List<SearchResultOut>)
 
     @Composable
     private fun DiscoveryHome(core: QuarryCore, scope: SlotScope) {
         val connection by core.connection.collectAsStateWithLifecycle()
+        val signedIn by core.signedIn.collectAsStateWithLifecycle()
         val discovery = core.rememberEnabled(PhoneFeature.DISCOVERY)
-        if (connection == null || !discovery) return
+        if (connection == null || !signedIn || !discovery) return
         val sourcesOff by core.phone.sourcesOff.collectAsStateWithLifecycle()
         val chipsOff by core.phone.chipsOff.collectAsStateWithLifecycle()
         val off = sourcesOff + chipsOff
         var data by remember { mutableStateOf<DiscoveryData?>(null) }
+        var dataError by remember { mutableStateOf<String?>(null) }
         var recommended by remember { mutableStateOf<List<SearchResultOut>?>(null) }
-        LaunchedEffect(connection?.id, off) {
-            data = coroutineScope {
-                val charts = async {
-                    runCatching {
-                        core.cachedDiscovery("charts") {
-                            val sources = core.discoverySourcesFor("charts")
-                            if (sources?.isEmpty() == true) emptyList()
-                            else with(core) { core.musicApi.discoverCharts(java.util.Locale.getDefault().country.ifBlank { "ZZ" }, sources?.joinToString(",")).songs.onThisPhone().take(20) }
-                        }
-                    }.getOrDefault(emptyList())
-                }
-                val releases = async {
-                    runCatching {
-                        core.cachedDiscovery("releases") {
-                            val names = core.ctx.history.favouriteArtists(15)
-                            val sources = core.discoverySourcesFor("releases")
-                            if (names.isEmpty() || sources?.isEmpty() == true) emptyList()
-                            else with(core) { core.musicApi.discoverNewReleases(names.joinToString(","), sources?.joinToString(",")).results.filter { it.inLibrary.isEmpty() }.onThisPhone() }
-                        }
-                    }.getOrDefault(emptyList())
-                }
-                DiscoveryData(charts.await(), releases.await())
-            }
+        var recommendedError by remember { mutableStateOf<String?>(null) }
+        var attempt by remember { mutableIntStateOf(0) }
+        LaunchedEffect(connection?.id, off, attempt) {
+            val country = Locale.getDefault().country.ifBlank { "ZZ" }
+            val charts = async { apiCall { core.popularNow(country) } }
+            val releases = async { apiCall { core.newReleases() } }
+            val c = charts.await()
+            val r = releases.await()
+            dataError = if (c.isFailure && r.isFailure) c.exceptionOrNull()?.userMessage else null
+            data = DiscoveryData(c.getOrDefault(emptyList()), r.getOrDefault(emptyList()))
         }
-        LaunchedEffect(connection?.id, off) {
+        LaunchedEffect(connection?.id, off, attempt) {
             recommended = null
-            recommended = runCatching { core.recommendedSongs() }.getOrDefault(emptyList())
+            recommendedError = null
+            val result = apiCall { core.recommendedSongs() }
+            recommendedError = result.exceptionOrNull()?.userMessage
+            recommended = result.getOrDefault(emptyList())
         }
-        val open: (SearchResultOut) -> Unit = { r -> scope.ui.openPlugin("quarry-downloads", "download", args("result" to QJson.encodeToString(SearchResultOut.serializer(), r))) }
+        val open = rememberDownloadOpener(core, scope.ui)
+        val tap: (SearchResultOut) -> Unit = open ?: { r -> if (!r.isCollection) core.preview(r) }
         Column {
             SectionTitle("From the web")
             DiscoverySourceChips(core, setOf("similar", "charts", "releases"))
+            val failed = dataError ?: recommendedError
+            if (dataError != null && recommendedError != null && failed != null) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Couldn't load music from the web. $failed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        core.forgetDiscovery()
+                        attempt++
+                    }) { Text("Try again", maxLines = 1) }
+                }
+                return@Column
+            }
             RecommendedSongs(recommended, onSeeAll = { scope.ui.open("online-mix", args("title" to "Recommended songs")) }, onPreview = { core.preview(it) }, onOpen = open)
             data?.let { d ->
-                OnlineShelf("New releases from artists you play", d.releases, open)
-                OnlineShelf("Popular now", d.charts, open)
+                OnlineShelf("New releases from artists you play", d.releases, tap)
+                OnlineShelf("Popular now", d.charts, tap)
             }
         }
     }
@@ -512,7 +659,7 @@ class QuarryDiscoveryPlugin : Plugin {
         songs: List<SearchResultOut>?,
         onSeeAll: () -> Unit,
         onPreview: (SearchResultOut) -> Unit,
-        onOpen: (SearchResultOut) -> Unit,
+        onOpen: ((SearchResultOut) -> Unit)?,
     ) {
         if (songs != null && songs.isEmpty()) return
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -521,14 +668,14 @@ class QuarryDiscoveryPlugin : Plugin {
         }
         if (songs == null) {
             Text(
-                "Finding songs like the ones you play\u2026",
+                "Finding recommendations…",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
             return
         }
-        songs.take(RECOMMENDED_ON_HOME).forEach { r -> ResultRow(r, onPreview = { onPreview(r) }, onDownload = { onOpen(r) }) }
+        songs.take(RECOMMENDED_ON_HOME).forEach { r -> ResultRow(r, onPreview = { onPreview(r) }, onDownload = onOpen?.let { o -> { o(r) } }) }
     }
 
     @Composable
@@ -541,7 +688,7 @@ class QuarryDiscoveryPlugin : Plugin {
                     UrlImage(r.thumbnail, modifier = Modifier.fillMaxWidth().aspectRatio(1f), size = 150.dp)
                     Text(r.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     Text(
-                        listOfNotNull(r.artists.joinToString(", ").ifBlank { null }, r.year?.toString(), if (r.inLibrary.isNotEmpty()) "in library" else null).joinToString(" · "),
+                        listOfNotNull(r.artists.joinToString(", ").ifBlank { null }, r.year?.toString(), if (r.inLibrary.isNotEmpty()) "In library" else null).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -555,17 +702,20 @@ class QuarryDiscoveryPlugin : Plugin {
 
 class QuarryTogetherPlugin : Plugin {
     override val info = PluginInfo(
-        id = "quarry-together",
+        id = QuarryCore.TOGETHER,
         name = "Listen together",
-        summary = "Rooms on your Quarry server: one person plays, everyone hears the same thing on their own phone.",
+        summary = "Listen in sync with friends.",
         version = "1.0",
-        requires = setOf("quarry"),
+        requires = setOf(QuarryCore.CORE),
         usesNetwork = true,
     )
 
+    private var core: QuarryCore? = null
+
     override fun onCreate(ctx: PluginContext, registry: Registry) {
-        val core = Quarry.core
-        registry.slot(Slot.Screen(id = "together", title = "Listen together") { scope, _ -> Gate(core, scope) { ListenTogetherScreen(onBack = { scope.back() }) } })
+        val core = Quarry.core.also { this.core = it }
+        core.pluginOn(info.id, true)
+        registry.slot(Slot.Screen(id = "together", title = "Listen together") { scope, _ -> Gate(core, scope, "Listen together") { ListenTogetherScreen(onBack = { scope.back() }) } })
         registry.slot(
             Slot.Action(
                 id = "together",
@@ -576,32 +726,41 @@ class QuarryTogetherPlugin : Plugin {
             ) { scope, _ -> scope.ui.open("together") },
         )
     }
+
+    override fun onDestroy() {
+        core?.leaveRoom()
+        core?.pluginOn(info.id, false)
+        core = null
+    }
 }
 
 class QuarryToolsPlugin : Plugin {
     override val info = PluginInfo(
-        id = "quarry-tools",
+        id = QuarryCore.TOOLS,
         name = "Quarry library tools",
-        summary = "Edit tags, the fixes inbox, smart playlists, deleting songs, and (for admins) people and server admin.",
+        summary = "Edit tags, fix suggestions, smart playlists and admin tools.",
         version = "1.0",
-        requires = setOf("quarry"),
+        requires = setOf(QuarryCore.CORE),
         usesNetwork = true,
     )
 
+    private var core: QuarryCore? = null
+
     override fun onCreate(ctx: PluginContext, registry: Registry) {
-        val core = Quarry.core
-        registry.slot(Slot.Screen(id = "fixes", title = "Fixes inbox") { scope, _ ->
-            Gate(core, scope) { SuggestionsScreen(onOpen = { scope.ui.open("fix", args("id" to it)) }) }
+        val core = Quarry.core.also { this.core = it }
+        core.pluginOn(info.id, true)
+        registry.slot(Slot.Screen(id = "fixes", title = "Fixes") { scope, _ ->
+            Gate(core, scope, "Fixes") { SuggestionsScreen(onOpen = { scope.ui.open("fix", args("id" to it)) }, onBack = { scope.back() }) }
         })
-        registry.slot(Slot.Screen(id = "fix", title = "Fix") { scope, a -> Gate(core, scope) { SuggestionDetailScreen(a.str("id").orEmpty(), onBack = { scope.back() }) } })
-        registry.slot(Slot.Screen(id = "smart-playlist", title = "Smart playlist") { scope, _ -> Gate(core, scope) { SmartPlaylistScreen(onBack = { scope.back() }) } })
-        registry.slot(Slot.Screen(id = "people", title = "People") { scope, _ -> Gate(core, scope) { PeopleScreen(onBack = { scope.back() }) } })
-        registry.slot(Slot.Screen(id = "admin", title = "Admin") { scope, _ -> Gate(core, scope) { AdminScreen(onSettings = { scope.back() }) } })
+        registry.slot(Slot.Screen(id = "fix", title = "Suggested fixes") { scope, a -> Gate(core, scope, "Suggested fixes") { SuggestionDetailScreen(a.str("id").orEmpty(), onBack = { scope.back() }) } })
+        registry.slot(Slot.Screen(id = "smart-playlist", title = "Smart playlist") { scope, _ -> Gate(core, scope, "Smart playlist") { SmartPlaylistScreen(onBack = { scope.back() }) } })
+        registry.slot(Slot.Screen(id = "people", title = "People") { scope, _ -> Gate(core, scope, "People") { PeopleScreen(onBack = { scope.back() }) } })
+        registry.slot(Slot.Screen(id = "admin", title = "Admin") { scope, _ -> Gate(core, scope, "Admin") { AdminScreen(onBack = { scope.back() }) } })
         registry.slot(Slot.Screen(id = "edit-tags", title = "Edit tags") { scope, a ->
-            Gate(core, scope) { TagEditorScreen(SongRef(a.str("id").orEmpty(), a.str("title").orEmpty()), onClose = { scope.back() }) }
+            Gate(core, scope, "Edit tags") { TagEditorScreen(SongRef(a.str("id").orEmpty(), a.str("title").orEmpty()), onClose = { scope.back() }) }
         })
         registry.slot(Slot.Screen(id = "delete", title = "Delete") { scope, a -> DeleteScreen(core, scope, a.str("id").orEmpty(), a.str("title").orEmpty()) })
-        val isNavidrome: (app.dippd.rockbox.sdk.Item) -> Boolean = { it is Track && it.id.source == "navidrome" && it.id.connection == core.navidromeConnectionId() && core.hasService }
+        val isNavidrome: (Item) -> Boolean = { it is Track && it.id.source == "navidrome" && it.id.connection == core.navidromeConnectionId() && core.hasService }
         registry.slot(
             Slot.Action(id = "edit-tags", label = "Edit tags", icon = Icons.Default.Edit, placements = setOf(Placement.SONG_MENU), appliesTo = isNavidrome) { scope, items ->
                 val t = items.first()
@@ -620,7 +779,7 @@ class QuarryToolsPlugin : Plugin {
                 scope.ui.showMessage("Looking for fixes…")
                 apiCall { core.musicApi.suggestFixes(t.id.key) }
                     .onSuccess { scope.ui.open("fix", args("id" to it.id)) }
-                    .onFailure { e -> scope.ui.showMessage(if ((e as? ApiException)?.code == "nothing_to_fix") "No fixes found for “${t.title}”" else e.message ?: "Failed") }
+                    .onFailure { e -> scope.ui.showMessage(if ((e as? ApiException)?.code == "nothing_to_fix") "No fixes found for “${t.title}”" else e.userMessage) }
             },
         )
         registry.slot(
@@ -631,20 +790,28 @@ class QuarryToolsPlugin : Plugin {
         )
     }
 
+    override fun onDestroy() {
+        core?.pluginOn(info.id, false)
+        core = null
+    }
+
     @Composable
     private fun DeleteScreen(core: QuarryCore, scope: ScreenScope, id: String, title: String) {
         val coroutines = rememberCoroutineScope()
         Box(Modifier.fillMaxSize()) {
             AlertDialog(
                 onDismissRequest = { scope.back() },
-                title = { Text("Delete “$title”?") },
+                title = { Text("Delete “$title”?", maxLines = 3, overflow = TextOverflow.Ellipsis) },
                 text = { Text("The file is deleted from the server for everyone.") },
                 confirmButton = {
                     TextButton(onClick = {
                         coroutines.launch {
                             apiCall { core.musicApi.deleteSong(id) }
-                                .onSuccess { scope.ui.showMessage("Deleted “$title”") }
-                                .onFailure { scope.ui.showMessage(it.message ?: "Delete failed") }
+                                .onSuccess {
+                                    core.songsChanged(listOf(id))
+                                    scope.ui.showMessage("Deleted “$title”")
+                                }
+                                .onFailure { scope.ui.showMessage(it.userMessage) }
                             scope.back()
                         }
                     }) { Text("Delete") }
@@ -657,17 +824,17 @@ class QuarryToolsPlugin : Plugin {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Gate(core: QuarryCore, scope: ScreenScope, content: @Composable () -> Unit) {
+private fun Gate(core: QuarryCore, scope: ScreenScope, title: String = "Quarry", content: @Composable () -> Unit) {
     val connection by core.connection.collectAsStateWithLifecycle()
-    if (connection != null && core.hasService) {
+    val signedIn by core.signedIn.collectAsStateWithLifecycle()
+    if (connection != null && signedIn) {
         content()
         return
     }
-    Scaffold(topBar = { TopAppBar(title = { Text("Quarry") }, navigationIcon = { BackButton({ scope.back() }) }) }) { padding ->
-        Text(
-            "Sign in to Quarry first: Settings › Connections › “Quarry (with Navidrome)”.",
-            modifier = Modifier.padding(padding).padding(16.dp),
-        )
+    Scaffold(topBar = { TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { BackButton({ scope.back() }) }) }) { padding ->
+        Column(Modifier.padding(padding)) {
+            if (connection == null) Note(SIGN_IN_HINT) else SignInExpiredRow { scope.ui.openSignIn() }
+        }
     }
 }
 
@@ -676,7 +843,7 @@ private suspend fun notifyFinishedJobs(ctx: PluginContext, core: QuarryCore) {
         val job = (event as? ServerEvent.Job)?.job ?: return@collect
         if (job.parentId != null || ctx.ui.appVisible) return@collect
         when (job.status) {
-            "done" -> ctx.ui.notify("server-download", "Added to your library", job.title ?: "Download finished")
+            "done" -> if (job.target != "device") ctx.ui.notify("server-download", "Added to your library", job.title ?: "Download finished")
             "failed" -> ctx.ui.notify("server-download", "Download failed", job.title ?: job.error ?: "")
         }
     }

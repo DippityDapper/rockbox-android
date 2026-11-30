@@ -48,7 +48,7 @@ fun LyricsView(song: Track, modifier: Modifier = Modifier) {
         when (val r = result) {
             null -> CircularProgressIndicator()
             LyricsService.Result.None -> Text(
-                "No lyrics for this song.\nAdd them to the file's tags, or turn on a lyrics plugin.",
+                "No lyrics for this song",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(24.dp),

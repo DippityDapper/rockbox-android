@@ -70,7 +70,7 @@ interface LibrarySource {
 }
 ```
 
-Every member except `id`, `name` and `capabilities` is called through `guarded()` with a time limit. Throw an exception with a readable message when something fails; Rockbox shows the message. Throw `NotFoundException` when an item no longer exists. A keep-downloaded rule for a collection that throws it is dropped, instead of being retried forever.
+Every member except `id`, `name` and `capabilities` is called through `guarded()` with a time limit. Throw an exception with a readable message when something fails; Rockbox shows the message. Throw `NotFoundException` when an item no longer exists. A keep-downloaded rule for a collection that throws it is dropped, instead of being retried forever. Throw `SignInRequiredException(connectionId)` when the server rejects the saved sign-in or there is none; see below.
 
 ### Capabilities
 
@@ -177,7 +177,7 @@ interface SetupScope {
 }
 ```
 
-The type appears under **Settings → Connections → Add**. `Setup` is your sign-in screen, drawn full screen. When editing an existing connection, `existing` holds it.
+The type appears under **Settings › Servers › Add a server**. `Setup` is your sign-in screen, drawn full screen. When editing an existing connection, `existing` holds it.
 
 Collect what you need, check it against the server, then save:
 
@@ -187,6 +187,10 @@ scope.done()
 ```
 
 `onRemoved` is called after the person removes a connection. Clean up its secrets and caches there.
+
+### When the server rejects the sign-in
+
+Throw `SignInRequiredException(connectionId)` from a source call (`home`, `browse`, `search`, ...) when the server says the password or token is no longer valid. Rockbox then shows a "sign in again" notice on Home that opens your `Setup` for that connection, instead of an empty screen. It's an `IllegalStateException`, so older hosts treat it as an ordinary error. Added in SDK 1.1.
 
 ### Connections API
 

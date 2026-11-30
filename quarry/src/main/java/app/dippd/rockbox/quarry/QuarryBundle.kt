@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -67,6 +68,7 @@ import app.dippd.rockbox.quarry.api.QJson
 import app.dippd.rockbox.quarry.api.SearchResultOut
 import app.dippd.rockbox.quarry.api.apiCall
 import app.dippd.rockbox.quarry.api.userMessage
+import app.dippd.rockbox.quarry.data.Recommendations
 import app.dippd.rockbox.quarry.data.ServerEvent
 import app.dippd.rockbox.quarry.ui.AdminScreen
 import app.dippd.rockbox.quarry.ui.DOWNLOADS_OFF
@@ -543,7 +545,6 @@ private fun audioPart(resolver: ContentResolver, t: Track): MultipartBody.Part {
     return MultipartBody.Part.createFormData("file", name, body)
 }
 
-private const val RECOMMENDED_SHOWN = 8
 
 class QuarryDiscoveryPlugin : Plugin {
     override val info = PluginInfo(
@@ -622,6 +623,7 @@ class QuarryDiscoveryPlugin : Plugin {
         var dataError by mutableStateOf<String?>(null)
         var recommended by mutableStateOf<List<SearchResultOut>?>(null)
         var recommendedError by mutableStateOf<String?>(null)
+        var picking by mutableStateOf(false)
         val complete: Boolean get() = data != null && recommended != null
     }
 
@@ -633,6 +635,7 @@ class QuarryDiscoveryPlugin : Plugin {
         val discovery = core.rememberEnabled(PhoneFeature.DISCOVERY)
         var attempt by rememberSaveable { mutableIntStateOf(0) }
         val refresh: () -> Unit = {
+            core.nextRecommendations()
             core.forgetDiscovery()
             attempt++
         }
@@ -708,6 +711,24 @@ class QuarryDiscoveryPlugin : Plugin {
         val open = rememberDownloadOpener(core, ui)
         val preview: (SearchResultOut) -> Unit = { r -> core.preview(r) }
         val openAlbum: (SearchResultOut) -> Unit = { r -> ui.open("online-album", args("result" to QJson.encodeToString(SearchResultOut.serializer(), r))) }
+        val scope = rememberCoroutineScope()
+        val newPicks: () -> Unit = {
+            if (!feed.picking) {
+                feed.picking = true
+                scope.launch {
+                    try {
+                        apiCall { core.newRecommendations() }
+                            .onSuccess {
+                                feed.recommended = it
+                                feed.recommendedError = null
+                            }
+                            .onFailure { ui.showMessage(it.userMessage) }
+                    } finally {
+                        feed.picking = false
+                    }
+                }
+            }
+        }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             DiscoverySourceChips(core, setOf("similar", "charts", "releases"))
             val failed = dataError ?: recommendedError
@@ -725,7 +746,14 @@ class QuarryDiscoveryPlugin : Plugin {
                 }
                 return@Column
             }
-            RecommendedSongs(recommended, onSeeAll = { ui.open("online-mix", args("title" to "Recommended songs")) }, onPreview = preview, onOpen = open)
+            RecommendedSongs(
+                recommended,
+                picking = feed.picking,
+                onNewPicks = newPicks,
+                onSeeAll = { ui.open("online-mix", args("title" to "Recommended songs")) },
+                onPreview = preview,
+                onOpen = open,
+            )
             data?.let { d ->
                 OnlineShelf("New releases from artists you play", d.releases, preview, openAlbum, open)
                 OnlineShelf("Popular now", d.charts, preview, openAlbum, open)
@@ -739,13 +767,21 @@ class QuarryDiscoveryPlugin : Plugin {
     @Composable
     private fun RecommendedSongs(
         songs: List<SearchResultOut>?,
+        picking: Boolean,
+        onNewPicks: () -> Unit,
         onSeeAll: () -> Unit,
         onPreview: (SearchResultOut) -> Unit,
         onOpen: ((SearchResultOut) -> Unit)?,
     ) {
-        if (songs != null && songs.isEmpty()) return
+        if (songs != null && songs.isEmpty() && !picking) return
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("Recommended songs", Modifier.weight(1f))
+            if (songs != null) {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    if (picking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else IconButton(onClick = onNewPicks) { Icon(Icons.Default.Refresh, "New recommendations") }
+                }
+            }
             if (!songs.isNullOrEmpty()) TextButton(onClick = onSeeAll, modifier = Modifier.padding(end = 8.dp)) { Text("See all") }
         }
         if (songs == null) {
@@ -757,7 +793,7 @@ class QuarryDiscoveryPlugin : Plugin {
             )
             return
         }
-        songs.take(RECOMMENDED_SHOWN).forEach { r -> ResultRow(r, onPreview = { onPreview(r) }, onDownload = onOpen?.let { o -> { o(r) } }) }
+        songs.take(Recommendations.ON_SCREEN).forEach { r -> ResultRow(r, onPreview = { onPreview(r) }, onDownload = onOpen?.let { o -> { o(r) } }) }
     }
 
     @Composable

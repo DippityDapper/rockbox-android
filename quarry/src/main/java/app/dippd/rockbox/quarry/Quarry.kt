@@ -25,6 +25,8 @@ import app.dippd.rockbox.quarry.data.DeviceSaver
 import app.dippd.rockbox.quarry.data.EventStream
 import app.dippd.rockbox.quarry.data.EventTarget
 import app.dippd.rockbox.quarry.data.ListenTogether
+import app.dippd.rockbox.quarry.data.Recommendations
+import app.dippd.rockbox.quarry.data.SeedSong
 import app.dippd.rockbox.quarry.data.ServerEvent
 import app.dippd.rockbox.quarry.data.SessionTokens
 import app.dippd.rockbox.quarry.data.SharedLoad
@@ -43,6 +45,7 @@ import app.dippd.rockbox.sdk.PluginContext
 import app.dippd.rockbox.sdk.StreamRequest
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.okhttp.okHttp
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -319,11 +322,35 @@ class QuarryCore(val ctx: PluginContext) {
         discoverySources.value = null
     }
 
-    suspend fun recommendedSongs(): List<SearchResultOut> = cachedDiscovery("recommended") {
-        val seeds = ctx.history.favorites(200).distinctBy { it.artistLine }.take(5).map { DiscoverSeed(it.artistLine.ifBlank { null }, it.title) }
+    private val picks = Any()
+    private var pickRound = 0
+    private var lastSeeds: Set<String> = emptySet()
+    private val seenPicks = LinkedHashSet<String>()
+
+    suspend fun recommendedSongs(): List<SearchResultOut> = cachedDiscovery("recommended") { pickRecommended() }
+
+    fun nextRecommendations() {
+        synchronized(picks) { pickRound++ }
+        discoveryCache.keys.removeIf { it.endsWith(":recommended") }
+    }
+
+    suspend fun newRecommendations(): List<SearchResultOut> {
+        nextRecommendations()
+        return recommendedSongs()
+    }
+
+    private suspend fun pickRecommended(): List<SearchResultOut> {
         val sources = discoverySourcesFor("similar")
-        if (seeds.isEmpty() || sources?.isEmpty() == true) emptyList()
-        else musicApi.discoverMix(DiscoverMixIn(seeds, sources = sources)).results.filter { it.inLibrary.isEmpty() }.onThisPhone()
+        if (sources?.isEmpty() == true) return emptyList()
+        val favorites = ctx.history.favorites(200).map { SeedSong(it.artistLine, it.title) }
+        val seeds = synchronized(picks) { Recommendations.seeds(favorites, pickRound, lastSeeds, Random.Default) }
+        if (seeds.isEmpty()) return emptyList()
+        val found = musicApi.discoverMix(DiscoverMixIn(seeds.map { DiscoverSeed(it.artist.ifBlank { null }, it.title) }, sources = sources))
+            .results.filter { it.inLibrary.isEmpty() }.onThisPhone()
+        return synchronized(picks) {
+            lastSeeds = seeds.map { it.key }.toSet()
+            Recommendations.freshFirst(found, seenPicks).also { Recommendations.remember(seenPicks, it.take(Recommendations.ON_SCREEN)) }
+        }
     }
 
     suspend fun newReleases(): List<SearchResultOut> = cachedDiscovery("releases") {

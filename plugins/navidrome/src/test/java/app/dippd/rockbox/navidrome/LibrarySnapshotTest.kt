@@ -117,6 +117,25 @@ class LibrarySnapshotTest {
     }
 
     @Test
+    fun `a sign-in after the snapshot was taken refetches it, even on mobile data`() = runBlocking {
+        write("library-${pid()}.json", LibrarySnapshot.Data(pid(), now - 3_600_000L, listOf(Song("s1", "Old"))))
+        val snapshot = snapshot(metered = true)
+        assertEquals(1, snapshot.get(notBefore = now - 3_600_000L)!!.songs.size)
+        assertEquals(emptyList<Int>(), offsets)
+        assertEquals(total, snapshot.get(notBefore = now - 60_000L)!!.songs.size)
+        offsets.clear()
+        assertEquals(total, snapshot.get(notBefore = now - 60_000L)!!.songs.size)
+        assertEquals(emptyList<Int>(), offsets)
+    }
+
+    @Test
+    fun `a sign-in time from the future is ignored`() = runBlocking {
+        write("library-${pid()}.json", LibrarySnapshot.Data(pid(), now - 3_600_000L, listOf(Song("s1", "Old"))))
+        assertEquals(listOf("s1"), snapshot().get(notBefore = now + 3_600_000L)!!.songs.map { it.id })
+        assertEquals(emptyList<Int>(), offsets)
+    }
+
+    @Test
     fun `a failed refresh keeps the saved data`() = runBlocking {
         write("library-${pid()}.json", LibrarySnapshot.Data(pid(), now - 7 * 3_600_000L, listOf(Song("s1", "Old"))))
         server.shutdown()

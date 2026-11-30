@@ -171,6 +171,30 @@ class NavidromeSourceTest {
     }
 
     @Test
+    fun `stats refetch the library after signing in again`() = runBlocking {
+        respond { json(ok(""""searchResult3":{"song":[{"id":"s1","title":"New","playCount":9}]}""")) }
+        val pid = "c1-" + LibrarySnapshot.profile(server.url("/").toString(), "alice")
+        val stored = mutableMapOf("c1" to signedIn() + (NavidromeSource.SIGNED_IN_AT to "${System.currentTimeMillis() - 60_000L}"))
+        val before = System.currentTimeMillis() - 3_600_000L
+        File(dir, "library-$pid.json").writeText("""{"profileId":"$pid","takenAt":$before,"songs":[{"id":"s1","title":"Old","playCount":2}]}""")
+        val tracks = NavidromeSource(FakeContext(FakeConnections(listOf(connection()), stored), dir, scope)).statsSnapshot("c1")
+        assertEquals(listOf("New"), tracks.map { it.title })
+    }
+
+    @Test
+    fun `an earlier history sign-in counts as the last sign-in`() = runBlocking {
+        respond { json(ok(""""searchResult3":{"song":[{"id":"s1","title":"New"}]}""")) }
+        val pid = "c1-" + LibrarySnapshot.profile(server.url("/").toString(), "alice")
+        val signedInAt = System.currentTimeMillis() - 60_000L
+        val stored = mutableMapOf("c1" to signedIn() + mapOf(NavidromeSource.SESSION to "jwt", NavidromeSource.SESSION_AT to "$signedInAt"))
+        val before = System.currentTimeMillis() - 3_600_000L
+        File(dir, "library-$pid.json").writeText("""{"profileId":"$pid","takenAt":$before,"songs":[{"id":"s1","title":"Old"}]}""")
+        val tracks = NavidromeSource(FakeContext(FakeConnections(listOf(connection()), stored), dir, scope)).statsSnapshot("c1")
+        assertEquals(listOf("New"), tracks.map { it.title })
+        assertEquals("$signedInAt", stored["c1"]!![NavidromeSource.SIGNED_IN_AT])
+    }
+
+    @Test
     fun `removing a connection deletes its library snapshots`() = runBlocking {
         File(dir, "library-c1.json").writeText("{}")
         File(dir, "library-c1-abc.json").writeText("{}")

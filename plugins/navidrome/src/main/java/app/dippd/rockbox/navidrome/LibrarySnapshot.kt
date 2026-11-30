@@ -31,15 +31,16 @@ class LibrarySnapshot(
     private var partial: MutableList<Song>? = null
     private var partialStartedAt = 0L
 
-    suspend fun get(force: Boolean = false, maxAgeMs: Long = 6 * 3600_000L): Data? = lock.withLock {
+    suspend fun get(force: Boolean = false, maxAgeMs: Long = 6 * 3600_000L, notBefore: Long = 0L): Data? = lock.withLock {
         val now = clock()
+        val since = notBefore.takeIf { it <= now } ?: 0L
         val known = cached ?: withContext(Dispatchers.IO) { load() }?.also { cached = it }
-        if (!force && known != null) {
+        if (!force && known != null && known.takenAt >= since) {
             val age = now - known.takenAt
             if (age < maxAgeMs || (age < METERED_MAX_AGE && metered())) return known
         }
         val fresh = try {
-            fetchAll(now)
+            fetchAll(now, since)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -50,8 +51,8 @@ class LibrarySnapshot(
         fresh
     }
 
-    private suspend fun fetchAll(now: Long): Data {
-        val progress = partial?.takeIf { now - partialStartedAt < PARTIAL_MAX_AGE }
+    private suspend fun fetchAll(now: Long, since: Long): Data {
+        val progress = partial?.takeIf { now - partialStartedAt < PARTIAL_MAX_AGE && partialStartedAt >= since }
             ?: mutableListOf<Song>().also {
                 partial = it
                 partialStartedAt = now

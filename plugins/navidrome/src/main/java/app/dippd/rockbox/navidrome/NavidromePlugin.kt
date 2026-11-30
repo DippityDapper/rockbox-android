@@ -154,6 +154,7 @@ class NavidromePlugin : Plugin {
                     "username" to subsonicUser,
                     "salt" to request["salt"]!!.jsonPrimitive.content,
                     "token" to request["token"]!!.jsonPrimitive.content,
+                    NavidromeSource.signedInNow(),
                 ) + kept,
                 id = existing,
             ),

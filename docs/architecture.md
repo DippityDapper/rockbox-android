@@ -96,7 +96,7 @@ A source can tell Rockbox that its server changed ids (Navidrome 0.64 re-encoded
 - While **Send plays to your server** is on, a song's plays are the larger of the server's and the phone's counts, since the phone's plays were also sent to the server. When it's off, the counts are added.
 - Plugins read the result through `History.listening()`. Made for you and Quarry's discovery both use it.
 - The result is cached for two minutes.
-- **Listening stats** (`ui/stats`, numbers from `library/ListeningStats.kt`) uses it for **All time** totals: plays, listening time, top artists, songs, albums and genres, decades, ratings, recently played and forgotten favorites across every counted source. Navidrome's totals come from its library snapshot, which refreshes every six hours.
+- **Listening stats** (`ui/stats`, numbers from `library/ListeningStats.kt`) uses it for **All time** totals: plays, listening time, top artists, songs, albums and genres, decades, ratings, recently played and forgotten favorites across every counted source. Navidrome's totals come from its library snapshot, which refreshes every six hours and the next time it's needed after you sign in to the server again.
 - Dated stats (**This year**, **30 days**, **7 days**, and the charts and streaks under All time) come from `ListeningHistory.plays(from, to)`: each counted server's `playHistory()` plus the phone's own play log, leaving out phone plays of a server's songs when that server returned a history and plays are sent to it. A server that only keeps totals adds the songs it last played in the period, and a server that needs another sign-in gets a card on the stats screen. The history is cached for two minutes and cleared when a connection is saved.
 
 ### Lyrics

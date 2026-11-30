@@ -90,7 +90,7 @@ fun NavidromeSetup(ctx: PluginContext, scope: SetupScope, onSaved: (String) -> U
                     ConnectionDraft(
                         name = existing?.name ?: host,
                         config = NavidromePlugin.config(base, username.trim()),
-                        secrets = mapOf("username" to creds.username, "salt" to creds.salt, "token" to creds.token) +
+                        secrets = mapOf("username" to creds.username, "salt" to creds.salt, "token" to creds.token, NavidromeSource.signedInNow()) +
                             (login?.session?.let { NavidromeSource.sessionSecrets(it) } ?: emptyMap()),
                         id = existing?.id,
                     ),

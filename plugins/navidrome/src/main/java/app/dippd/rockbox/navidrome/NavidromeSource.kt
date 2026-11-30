@@ -376,9 +376,19 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
     }
 
     override suspend fun statsSnapshot(connection: String): List<Track> {
-        val snapshot = snapshotFor(connection)
         sweepOnce(connection)
-        return snapshot.get()?.songs?.map { track(connection, it) }.orEmpty()
+        return librarySongs(connection).map { track(connection, it) }
+    }
+
+    private suspend fun librarySongs(connection: String): List<Song> =
+        snapshotFor(connection).get(notBefore = signedInAt(connection))?.songs.orEmpty()
+
+    private suspend fun signedInAt(connection: String): Long {
+        val secrets = ctx.connections.secrets(connection)
+        secrets[SIGNED_IN_AT]?.let { return it.toLongOrNull() ?: 0L }
+        val seed = secrets[SESSION_AT] ?: return 0L
+        ctx.connections.setSecrets(connection, secrets + (SIGNED_IN_AT to seed))
+        return seed.toLongOrNull() ?: 0L
     }
 
     private fun track(connection: String, song: Song): Track {
@@ -447,7 +457,7 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
 
     private suspend fun playsFor(connection: String, scrobbles: List<ScrobbleOut>): List<PlayRecord> {
         if (scrobbles.isEmpty()) return emptyList()
-        val known = snapshotFor(connection).get()?.songs?.map { track(connection, it) }?.associateBy { it.id.key }.orEmpty()
+        val known = librarySongs(connection).map { track(connection, it) }.associateBy { it.id.key }
         val missing = scrobbles.map { it.mediaFileId }.distinct().filter { it !in known }.take(MISSING_LOOKUPS)
         val fetched = HashMap<String, Track>()
         for (id in missing) {
@@ -484,9 +494,12 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
         private const val REKEYED = "ids.rekeyed."
         private const val RECHECK_MS = 60_000L
         const val SESSION_AT = "session_at"
+        const val SIGNED_IN_AT = "signed_in_at"
         private const val SESSION_REFRESH_MS = 6 * 3_600_000L
 
         fun sessionSecrets(session: String): Map<String, String> = mapOf(SESSION to session, SESSION_AT to System.currentTimeMillis().toString())
+
+        fun signedInNow(): Pair<String, String> = SIGNED_IN_AT to System.currentTimeMillis().toString()
         private const val MISSING_LOOKUPS = 50
         private const val ARTISTS_MAX_AGE_MS = 10 * 60_000L
         private const val EXTRA_TIMEOUT_MS = 3_000L

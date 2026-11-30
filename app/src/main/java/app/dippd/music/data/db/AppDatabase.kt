@@ -164,6 +164,12 @@ interface PlayDao {
     )
     suspend fun byHour(since: Long, offsetMs: Long): List<CountRow>
 
+    @Query(
+        "SELECT CAST((playedAt + :offsetMs) / 86400000 AS TEXT) AS `key`, NULL AS name, NULL AS artwork, COUNT(*) AS plays, SUM(listenedMs) AS listenedMs " +
+            "FROM plays WHERE counted = 1 AND playedAt >= :since GROUP BY `key`",
+    )
+    suspend fun byDay(since: Long, offsetMs: Long): List<CountRow>
+
     @Query("SELECT MIN(playedAt) FROM plays")
     suspend fun firstPlay(): Long?
 

@@ -236,7 +236,7 @@ private fun MainScreen(container: AppContainer) {
                                     selected = tab == currentTab,
                                     onClick = {
                                         motion.tabSwitchAt = SystemClock.uptimeMillis()
-                                        if (tab == currentTab) nav.backToTabRoot(tab.route) else nav.switchTab(tab.route)
+                                        if (tab == currentTab) nav.backToTabRoot(tab.route) else nav.switchTab(tab.route, currentTab?.route)
                                         currentTabKey = tab.key
                                     },
                                     icon = { Icon(tab.icon, null) },
@@ -311,7 +311,7 @@ private fun MainScreen(container: AppContainer) {
                 }
                 composable<QueueRoute> { QueueScreen(onBack = { nav.popBackStack() }) }
                 composable<EqualizerRoute> { EqualizerScreen(onBack = { nav.popBackStack() }) }
-                composable<StatsRoute> { StatsScreen() }
+                composable<StatsRoute> { StatsScreen(onSources = { nav.navigate(ListeningRoute) }) }
                 composable<SettingsRoute> {
                     SettingsScreen(
                         onBack = { nav.popBackStack() },
@@ -446,10 +446,11 @@ private fun NavHostController.backToTabRoot(route: Any) {
     }
 }
 
-private fun NavHostController.switchTab(route: Any) {
+private fun NavHostController.switchTab(route: Any, leaving: Any?) {
+    val plugin = route is PluginScreenRoute
     navigate(route) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
+        popUpTo(graph.findStartDestination().id) { saveState = leaving !is PluginScreenRoute }
+        launchSingleTop = !plugin
+        restoreState = !plugin
     }
 }

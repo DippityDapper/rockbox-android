@@ -92,6 +92,7 @@ Shuffle reorders the queue itself, so the queue always shows the real play order
 - While **Send plays to your server** is on, a song's plays are the larger of the server's and the phone's counts, since the phone's plays were also sent to the server. When it's off, the counts are added.
 - Plugins read the result through `History.listening()`. Made for you and Quarry's discovery both use it.
 - The result is cached for two minutes.
+- **Listening stats** (`ui/stats`, numbers from `library/ListeningStats.kt`) uses it for **All time**: plays, listening time, top artists, songs, albums and genres, decades, ratings, recently played and forgotten favorites across every counted source. Servers only report a total and a last-played date per song, so **This year**, **30 days** and **7 days** take plays, time, top lists and charts from the phone's own play log, and count the songs, artists and albums played on any source from the last-played dates. Navidrome's numbers come from its library snapshot, which refreshes every six hours.
 
 ### Lyrics
 

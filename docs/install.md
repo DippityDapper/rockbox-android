@@ -49,6 +49,8 @@ Open Rockbox and add a connection:
 - **With Quarry:** the Quarry server address and your Navidrome username and password. This sets up the Navidrome connection too.
 - **Navidrome only:** the Navidrome server address and your username and password.
 
+Navidrome 0.63 and newer keep a dated record of every play from every player. If Rockbox was signed in before version 0.1.14, Home asks you to sign in to Navidrome once more so Listening stats can count your other players by date. Rockbox renews that sign-in whenever it's used; if the app isn't opened for two days, it asks again.
+
 Rockbox never stores your password; it keeps the token your server gives it.
 
 ## Choosing features on each phone

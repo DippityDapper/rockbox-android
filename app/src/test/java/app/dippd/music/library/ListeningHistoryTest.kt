@@ -3,6 +3,7 @@ package app.dippd.music.library
 import app.dippd.music.library.ListeningHistory.PhonePlays
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Kind
+import app.dippd.rockbox.sdk.PlayRecord
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.TrackStats
 import org.junit.Assert.assertEquals
@@ -65,5 +66,16 @@ class ListeningHistoryTest {
     fun `a like on the phone marks the server song liked`() {
         val s = server("a", plays = 1, liked = false)
         assertTrue(merged(listOf(s), likes = setOf(s.id.toString())).getValue("a").stats.liked == true)
+    }
+
+    @Test
+    fun `phone plays already in a server's history are not counted twice`() {
+        val onServer = PlayRecord(server("a", plays = 1), 100, true)
+        val local = PlayRecord(phoneSong("b"), 200, true)
+        val otherServer = PlayRecord(Track(ItemId(Kind.TRACK, "navidrome", "c2", "x"), "x"), 300, true)
+        val phone = listOf(onServer, local, otherServer)
+        assertEquals(listOf(local, otherServer), ListeningHistory.onlyNew(phone, setOf("c1"), scrobbling = true))
+        assertEquals(phone, ListeningHistory.onlyNew(phone, setOf("c1"), scrobbling = false))
+        assertEquals(phone, ListeningHistory.onlyNew(phone, emptySet(), scrobbling = true))
     }
 }

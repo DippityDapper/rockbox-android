@@ -90,7 +90,9 @@ object HomeNotices {
                 is NoticeAction.Open -> NoticeButton(a.label, NoticeTarget.PluginScreen(pluginId, a.screen, a.args))
                 null -> null
             }
-            out += HomeNotice("plugin-$pluginId-${n.id}", n.text, listOfNotNull(button), n.urgent)
+            val id = "plugin-$pluginId-${n.id}"
+            val later = if (n.urgent) null else NoticeButton("Not now", NoticeTarget.Dismiss(id))
+            out += HomeNotice(id, n.text, listOfNotNull(later, button), n.urgent)
         }
 
         active?.let { c ->

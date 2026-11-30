@@ -2,9 +2,12 @@ package app.dippd.music.library
 
 import app.dippd.rockbox.sdk.Artwork
 import app.dippd.rockbox.sdk.ItemId
+import app.dippd.rockbox.sdk.PlayRecord
 import app.dippd.rockbox.sdk.Track
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -43,6 +46,14 @@ data class LibraryStats(
 
 data class PlayedSince(val songs: Int, val artists: Int, val albums: Int)
 
+data class Activity(
+    val stats: LibraryStats,
+    val tracks: List<Track>,
+    val perDay: Map<Long, Long>,
+    val byHour: Map<Int, Long>,
+    val first: Long?,
+)
+
 data class DayStats(
     val activeDays: Int,
     val currentStreak: Int,
@@ -53,6 +64,7 @@ data class DayStats(
 
 object ListeningStats {
     const val TOP = 100
+    const val DAY_MS = 86_400_000L
     private const val RECENT = 20
     private const val FORGOTTEN_AFTER_MS = 180L * 86_400_000
     private const val FORGOTTEN_MIN_PLAYS = 3
@@ -101,8 +113,26 @@ object ListeningStats {
         )
     }
 
+    fun activity(plays: List<PlayRecord>, zone: ZoneId, now: Long): Activity {
+        val byTrack = LinkedHashMap<String, Pair<Track, LongArray>>()
+        for (p in plays) {
+            val entry = byTrack.getOrPut(p.track.id.toString()) { p.track to longArrayOf(0, 0) }
+            entry.second[0]++
+            entry.second[1] = maxOf(entry.second[1], p.playedAt)
+        }
+        val tracks = byTrack.values.map { (t, c) -> t.copy(stats = t.stats.copy(plays = c[0], lastPlayed = c[1])) }
+        val perDay = HashMap<Long, Long>()
+        val byHour = HashMap<Int, Long>()
+        for (p in plays) {
+            val local = Instant.ofEpochMilli(p.playedAt).atZone(zone)
+            perDay.merge(local.toLocalDate().toEpochDay(), 1L, Long::plus)
+            byHour.merge(local.hour, 1L, Long::plus)
+        }
+        return Activity(library(tracks, now), tracks, perDay, byHour, plays.minOfOrNull { it.playedAt })
+    }
+
     fun playedSince(tracks: List<Track>, since: Long): PlayedSince {
-        val recent = tracks.filter { (it.stats.lastPlayed ?: 0) >= since }
+        val recent = tracks.filter { (it.stats.lastPlayed ?: 0) >= since }.distinctBy { it.id.toString() }
         return PlayedSince(
             songs = recent.size,
             artists = recent.flatMap { t -> t.artists.map { artistKey(it.id, it.name) } }.toSet().size,

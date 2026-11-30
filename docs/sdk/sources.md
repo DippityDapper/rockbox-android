@@ -67,6 +67,7 @@ interface LibrarySource {
     suspend fun editPlaylist(id: ItemId, edit: PlaylistEdit) {}
     suspend fun deletePlaylist(id: ItemId) {}
     suspend fun statsSnapshot(connection: String): List<Track> = emptyList()
+    suspend fun playHistory(connection: String, fromMs: Long, toMs: Long): PlayHistory = PlayHistory.Unsupported
 }
 ```
 
@@ -143,6 +144,16 @@ data class Quality(val maxKbps: Int = 0, val format: String? = null)
 - `Rename(name, comment, public)`
 
 After a change, call `ctx.library.changed(playlistId)` so open screens and keep rules update.
+
+### Play history
+
+`playHistory(connection, fromMs, toMs)` returns every play the server recorded in that time range, from any player, as `PlayHistory.Plays`: one `PlayRecord` per play, with the track and when it was played. Listening stats use it for plays, top lists and charts by date.
+
+- Return `PlayHistory.NeedsSignIn` when the server keeps a history but the saved sign-in can't read it. The stats screen then shows a card that opens your `Setup` for that connection.
+- Return `PlayHistory.Unsupported` (the default) when the server only keeps totals. Stats fall back to the phone's own plays for that source.
+- While **Send plays to your server** is on, Rockbox drops its own plays of that connection's songs from the dated stats, since the server already has them.
+- The Navidrome plugin reads Navidrome's `/api/scrobble` (Navidrome 0.63 and newer keep one row per play). That API needs Navidrome's own session token, which the plugin gets at sign-in, renews while in use and keeps with the connection's secrets.
+- Added in SDK 1.2.
 
 ## Connections
 

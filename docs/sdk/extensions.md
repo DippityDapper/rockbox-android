@@ -170,6 +170,6 @@ A notice is a short card at the top of Home for something the person needs to do
 
 - `text`: one short sentence. Cards show at most three lines.
 - `action`: `NoticeAction.SignIn(connectionId)` opens that connection's sign-in screen. `NoticeAction.Open(screen, label)` opens one of your screens.
-- `urgent = true` gives the card the error color.
+- `urgent = true` gives the card the error color. Cards that aren't urgent also get **Not now**, which hides that notice for good.
 - Rockbox adds its own notices too: a plugin that's on but not signed in, a sign-in the server rejected (see `SignInRequiredException` in [sources](sources.md)), a server whose plugin is off, and plugins that crashed or need an update.
 - Added in SDK 1.1.

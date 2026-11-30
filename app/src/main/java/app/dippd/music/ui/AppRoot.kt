@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -251,7 +252,7 @@ private fun MainScreen(container: AppContainer) {
             NavHost(
                 nav,
                 startDestination = HomeRoute,
-                modifier = Modifier.padding(padding),
+                modifier = Modifier.padding(padding).consumeWindowInsets(padding),
                 enterTransition = {
                     when {
                         !animations -> EnterTransition.None
@@ -311,7 +312,7 @@ private fun MainScreen(container: AppContainer) {
                 }
                 composable<QueueRoute> { QueueScreen(onBack = { nav.popBackStack() }) }
                 composable<EqualizerRoute> { EqualizerScreen(onBack = { nav.popBackStack() }) }
-                composable<StatsRoute> { StatsScreen(onSources = { nav.navigate(ListeningRoute) }) }
+                composable<StatsRoute> { StatsScreen(onSources = { nav.navigate(ListeningRoute) }, onSignIn = { type, id -> nav.navigate(ConnectionSetupRoute(type, id)) }) }
                 composable<SettingsRoute> {
                     SettingsScreen(
                         onBack = { nav.popBackStack() },

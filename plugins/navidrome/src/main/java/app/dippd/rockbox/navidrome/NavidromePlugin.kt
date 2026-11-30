@@ -14,9 +14,11 @@ import app.dippd.rockbox.sdk.ConnectionType
 import app.dippd.rockbox.sdk.HostUi
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Kind
+import app.dippd.rockbox.sdk.LyricLine
 import app.dippd.rockbox.sdk.Lyrics
 import app.dippd.rockbox.sdk.LyricsProvider
-import app.dippd.rockbox.sdk.LyricLine
+import app.dippd.rockbox.sdk.Notice
+import app.dippd.rockbox.sdk.NoticeAction
 import app.dippd.rockbox.sdk.Placement
 import app.dippd.rockbox.sdk.PlayInfo
 import app.dippd.rockbox.sdk.PlayListener
@@ -30,6 +32,11 @@ import app.dippd.rockbox.sdk.Slot
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.ui.friendlyMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -69,6 +76,33 @@ class NavidromePlugin : Plugin {
             ) { scope, items -> share(scope.ui, items.map { it.id }, items.firstOrNull()?.title.orEmpty()) },
         )
         registry.slot(Slot.HomeSection(id = "listening-now", title = "Listening now", order = 10) { scope -> ListeningNow(ctx, source, scope) })
+        registry.notices(historyNotices())
+    }
+
+    private val keptAlive = HashSet<String>()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun historyNotices(): Flow<List<Notice>> =
+        combine(ctx.connections.all, source.historyChanged) { all, _ -> all.filter { it.type == SOURCE } }
+            .mapLatest { list -> list.mapNotNull { c -> historyNotice(c) } }
+
+    private suspend fun historyNotice(c: Connection): Notice? = try {
+        if (source.hasHistorySession(c.id)) {
+            if (keptAlive.add(c.id)) source.keepHistorySession(c.id)
+            null
+        } else if (source.historyAvailable(c.id) == true) {
+            Notice(
+                id = "history-${c.id}",
+                text = "Sign in to ${c.name} again to count plays from your other players in Listening stats.",
+                action = NoticeAction.SignIn(c.id, "Sign in"),
+            )
+        } else {
+            null
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     private suspend fun share(ui: HostUi, ids: List<ItemId>, title: String) {
@@ -94,16 +128,21 @@ class NavidromePlugin : Plugin {
         val username = request["username"]!!.jsonPrimitive.content
         val host = url.substringAfter("://").trimEnd('/')
         val existing = request["id"]?.jsonPrimitive?.content
+        val subsonicUser = request["subsonicUsername"]?.jsonPrimitive?.content ?: username
+        val kept = existing?.let { ctx.connections.secrets(it) }
+            ?.takeIf { it["username"].equals(subsonicUser, ignoreCase = true) }
+            ?.filterKeys { it == NavidromeSource.SESSION || it == NavidromeSource.SESSION_AT }
+            .orEmpty()
         val connection = ctx.connections.save(
             "navidrome",
             ConnectionDraft(
                 name = request["name"]?.jsonPrimitive?.content ?: host,
                 config = config(url, username),
                 secrets = mapOf(
-                    "username" to (request["subsonicUsername"]?.jsonPrimitive?.content ?: username),
+                    "username" to subsonicUser,
                     "salt" to request["salt"]!!.jsonPrimitive.content,
                     "token" to request["token"]!!.jsonPrimitive.content,
-                ),
+                ) + kept,
                 id = existing,
             ),
         )
@@ -133,7 +172,10 @@ class NavidromePlugin : Plugin {
         override val icon = Icons.Default.Dns
 
         @Composable
-        override fun Setup(scope: SetupScope) = NavidromeSetup(ctx, scope) { source.forget(it) }
+        override fun Setup(scope: SetupScope) = NavidromeSetup(ctx, scope) {
+            source.forget(it)
+            source.historyChanged.update { n -> n + 1 }
+        }
 
         override suspend fun onRemoved(connection: Connection) {
             source.removed(connection.id)

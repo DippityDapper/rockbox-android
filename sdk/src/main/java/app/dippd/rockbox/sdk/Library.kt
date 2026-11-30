@@ -69,6 +69,13 @@ interface LibrarySource {
     suspend fun editPlaylist(id: ItemId, edit: PlaylistEdit) {}
     suspend fun deletePlaylist(id: ItemId) {}
     suspend fun statsSnapshot(connection: String): List<Track> = emptyList()
+    suspend fun playHistory(connection: String, fromMs: Long, toMs: Long): PlayHistory = PlayHistory.Unsupported
+}
+
+sealed interface PlayHistory {
+    data class Plays(val plays: List<PlayRecord>) : PlayHistory
+    data object NeedsSignIn : PlayHistory
+    data object Unsupported : PlayHistory
 }
 
 interface HostLibrary {

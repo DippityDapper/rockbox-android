@@ -41,19 +41,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dippd.music.AppContainer
-import app.dippd.music.data.db.CountRow
-import app.dippd.music.data.db.trackFromJson
 import app.dippd.music.library.Bar
 import app.dippd.music.library.DayStats
 import app.dippd.music.library.LibraryStats
+import app.dippd.music.library.ListeningHistory
 import app.dippd.music.library.ListeningStats
 import app.dippd.music.library.PlayedSince
 import app.dippd.music.library.Ranked
 import app.dippd.music.ui.common.LocalBrowseNav
 import app.dippd.music.ui.common.appContainer
 import app.dippd.music.ui.common.play
-import app.dippd.rockbox.sdk.Artwork
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.ui.ArtworkImage
@@ -68,39 +67,36 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.TimeZone
 import kotlin.math.roundToInt
 
 enum class Period(val label: String) { ALL("All time"), YEAR("This year"), MONTH("30 days"), WEEK("7 days") }
 
-data class PhoneStats(
+data class Charts(
     val plays: Long,
-    val listenedMs: Long,
-    val songs: List<Ranked>,
-    val artists: List<Ranked>,
-    val albums: List<Ranked>,
-    val genres: List<Ranked>,
-    val byHour: Map<Int, Long>,
     val days: DayStats,
     val activeDays: Int,
     val timeline: List<Bar>,
-    val firstPlay: Long?,
+    val byHour: Map<Int, Long>,
+    val first: Long?,
 )
 
 data class StatsView(
     val period: Period,
     val sources: List<String>,
     val library: LibraryStats?,
+    val activity: LibraryStats,
     val everywhere: PlayedSince?,
-    val phone: PhoneStats,
+    val charts: Charts,
+    val needsSignIn: List<ListeningHistory.Source>,
+    val totalsOnly: List<String>,
+    val fromServers: Boolean,
 )
 
-private const val DAY_MS = 86_400_000L
 private const val SHOWN = 10
 
 private fun Period.start(now: Long): Long = when (this) {
-    Period.WEEK -> now - 7 * DAY_MS
-    Period.MONTH -> now - 30 * DAY_MS
+    Period.WEEK -> LocalDate.now().minusDays(6).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    Period.MONTH -> LocalDate.now().minusDays(29).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     Period.YEAR -> LocalDate.now().withDayOfYear(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     Period.ALL -> 0
 }
@@ -108,47 +104,36 @@ private fun Period.start(now: Long): Long = when (this) {
 private suspend fun AppContainer.statsView(period: Period): StatsView {
     val now = System.currentTimeMillis()
     val since = period.start(now)
+    val zone = ZoneId.systemDefault()
     val excluded = prefs.current.listeningExcluded
     val sources = listeningHistory.sources().filter { it.sharesStats && it.key !in excluded }.map { it.name }
     val tracks = runCatching { listeningHistory.tracks() }.getOrDefault(emptyList())
+    val timeline = runCatching { listeningHistory.plays(since, now + 60_000) }
+        .getOrDefault(ListeningHistory.Timeline(emptyList(), emptyList(), emptyList(), false))
+    val activity = ListeningStats.activity(timeline.plays, zone, now)
+    val today = LocalDate.now(zone).toEpochDay()
+    val sinceDay = Instant.ofEpochMilli(since).atZone(zone).toLocalDate().toEpochDay()
+    val firstDay = activity.first?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toEpochDay() }
+    val fromDay = if (period == Period.ALL) maxOf(firstDay ?: today, today - 364) else sinceDay
     return StatsView(
         period = period,
         sources = sources,
         library = if (period == Period.ALL) ListeningStats.library(tracks, now) else null,
-        everywhere = if (period == Period.ALL) null else ListeningStats.playedSince(tracks, since),
-        phone = phoneStats(period, since, now),
+        activity = activity.stats,
+        everywhere = if (period == Period.ALL) null else ListeningStats.playedSince(activity.tracks + tracks, since),
+        charts = Charts(
+            plays = activity.stats.plays,
+            days = ListeningStats.days(activity.perDay, today),
+            activeDays = activity.perDay.count { (d, p) -> d >= sinceDay && p > 0 },
+            timeline = ListeningStats.timeline(activity.perDay, fromDay, today),
+            byHour = activity.byHour,
+            first = activity.first,
+        ),
+        needsSignIn = timeline.needsSignIn,
+        totalsOnly = timeline.totalsOnly.map { it.name },
+        fromServers = timeline.fromServers,
     )
 }
-
-private suspend fun AppContainer.phoneStats(period: Period, since: Long, now: Long): PhoneStats {
-    val plays = db.plays()
-    val offset = TimeZone.getDefault().getOffset(now).toLong()
-    val today = (now + offset) / DAY_MS
-    val allDays = plays.byDay(0, offset).associate { (it.key.toLongOrNull() ?: 0L) to it.plays.toLong() }
-    val firstPlay = plays.firstPlay()
-    val sinceDay = (since + offset) / DAY_MS
-    val fromDay = if (period == Period.ALL) maxOf(firstPlay?.let { (it + offset) / DAY_MS } ?: today, today - 364) else sinceDay
-    val songs = plays.topTracks(since, ListeningStats.TOP).mapNotNull { r ->
-        trackFromJson(r.trackJson)?.let { t ->
-            Ranked(t.id.toString(), t.title, t.artistLine.ifBlank { null }, t.artwork, t.id, r.plays.toLong(), r.plays * (t.durationMs ?: 0), t)
-        }
-    }
-    return PhoneStats(
-        plays = plays.countSince(since).toLong(),
-        listenedMs = plays.listenedSince(since),
-        songs = songs,
-        artists = plays.topArtists(since, ListeningStats.TOP).map { it.ranked() },
-        albums = plays.topAlbums(since, ListeningStats.TOP).map { it.ranked() },
-        genres = plays.topGenres(since, 20).map { it.ranked() },
-        byHour = plays.byHour(since, offset).associate { (it.key.toIntOrNull() ?: 0) to it.plays.toLong() },
-        days = ListeningStats.days(allDays, today),
-        activeDays = allDays.count { (d, p) -> d >= sinceDay && p > 0 },
-        timeline = ListeningStats.timeline(allDays, fromDay, today),
-        firstPlay = firstPlay,
-    )
-}
-
-private fun CountRow.ranked() = Ranked(key, name ?: "Unknown", null, artwork?.let { Artwork.parse(it) }, ItemId.parse(key), plays.toLong(), listenedMs)
 
 private val numbers: NumberFormat = NumberFormat.getIntegerInstance()
 
@@ -167,13 +152,20 @@ private fun duration(ms: Long): String {
 
 private fun date(day: LocalDate): String = day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
 
+private fun names(list: List<String>): String = when (list.size) {
+    0 -> ""
+    1 -> list[0]
+    else -> list.dropLast(1).joinToString(", ") + " and " + list.last()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatsScreen(onSources: () -> Unit) {
+fun StatsScreen(onSources: () -> Unit, onSignIn: (String, String) -> Unit) {
     val nav = LocalBrowseNav.current
     val container = appContainer()
     var period by rememberSaveable { mutableStateOf(Period.ALL) }
-    val loader = rememberLoader("stats-$period") { container.statsView(period) }
+    val version by container.listeningHistory.version.collectAsStateWithLifecycle()
+    val loader = rememberLoader("stats-$period-$version") { container.statsView(period) }
     val play: (List<Track>, Int) -> Unit = { list, i -> container.play(list, i) }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Listening stats") }, navigationIcon = { BackButton(nav.back) }) }) { padding ->
@@ -183,13 +175,13 @@ fun StatsScreen(onSources: () -> Unit) {
             }
             Loaded(loader) { v ->
                 val library = v.library
-                val nothing = v.phone.plays == 0L && (library?.plays ?: 0L) == 0L && (v.everywhere?.songs ?: 0) == 0
-                if (nothing) {
+                val nothing = v.activity.plays == 0L && (library?.plays ?: 0L) == 0L && (v.everywhere?.songs ?: 0) == 0
+                if (nothing && v.needsSignIn.isEmpty()) {
                     EmptyBox(if (v.period == Period.ALL) "No plays yet." else "No plays in this period yet.")
                     return@Loaded
                 }
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                    if (library != null) allTime(library, v.phone, play, nav.openItem) else period(v, play, nav.openItem)
+                    if (library != null) allTime(library, v, play, nav.openItem, onSignIn) else period(v, play, nav.openItem, onSignIn)
                     item { SourcesNote(v.sources, onSources) }
                 }
             }
@@ -197,7 +189,13 @@ fun StatsScreen(onSources: () -> Unit) {
     }
 }
 
-private fun LazyListScope.allTime(s: LibraryStats, phone: PhoneStats, onPlay: (List<Track>, Int) -> Unit, onOpen: (ItemId, String) -> Unit) {
+private fun LazyListScope.allTime(
+    s: LibraryStats,
+    v: StatsView,
+    onPlay: (List<Track>, Int) -> Unit,
+    onOpen: (ItemId, String) -> Unit,
+    onSignIn: (String, String) -> Unit,
+) {
     item {
         Overview(
             headline = count(s.plays, "play"),
@@ -209,10 +207,11 @@ private fun LazyListScope.allTime(s: LibraryStats, phone: PhoneStats, onPlay: (L
                 add(tile(s.albumsPlayed.toLong(), "album", "albums"))
                 add(tile(s.liked.toLong(), "liked song", "liked songs"))
                 s.averageRating?.let { add("%.1f ★".format(it) to "average rating") }
-                if (phone.days.longestStreak > 1) add(tile(phone.days.longestStreak.toLong(), "day streak", "day streak"))
+                if (v.charts.days.longestStreak > 1) add(tile(v.charts.days.longestStreak.toLong(), "day streak", "day streak"))
             },
         )
     }
+    signIn(v.needsSignIn, onSignIn)
     ranked("Top artists", s.topArtists, onPlay, onOpen)
     ranked("Top songs", s.topSongs, onPlay, onOpen)
     ranked("Top albums", s.topAlbums, onPlay, onOpen)
@@ -221,48 +220,83 @@ private fun LazyListScope.allTime(s: LibraryStats, phone: PhoneStats, onPlay: (L
     if (s.rated > 0) item { BarList("Your ratings", s.ratings.reversed().map { Bar("${it.label} ★", it.value) }, unit = "song") }
     ranked("Recently played", s.recent, onPlay, onOpen, showPlays = false)
     ranked("Forgotten favorites", s.forgotten, onPlay, onOpen, note = "Songs you played a lot but not in the last 6 months.")
-    phoneCharts(phone, allTime = true)
+    charts(v, allTime = true)
 }
 
-private fun LazyListScope.period(v: StatsView, onPlay: (List<Track>, Int) -> Unit, onOpen: (ItemId, String) -> Unit) {
-    val p = v.phone
+private fun LazyListScope.period(
+    v: StatsView,
+    onPlay: (List<Track>, Int) -> Unit,
+    onOpen: (ItemId, String) -> Unit,
+    onSignIn: (String, String) -> Unit,
+) {
+    val a = v.activity
     item {
         Overview(
-            headline = count(p.plays, "play"),
-            subline = "${duration(p.listenedMs)} of music on this phone",
+            headline = count(a.plays, "play"),
+            subline = "${duration(a.listenedMs)} of music",
             tiles = buildList {
                 v.everywhere?.let { e ->
                     add(tile(e.songs.toLong(), "song played", "songs played"))
                     add(tile(e.artists.toLong(), "artist", "artists"))
                     add(tile(e.albums.toLong(), "album", "albums"))
                 }
-                add(tile(p.activeDays.toLong(), "day with music", "days with music"))
-                if (p.days.currentStreak > 0) add(tile(p.days.currentStreak.toLong(), "day streak", "day streak"))
+                add(tile(v.charts.activeDays.toLong(), "day with music", "days with music"))
+                if (v.charts.days.currentStreak > 0) add(tile(v.charts.days.currentStreak.toLong(), "day streak", "day streak"))
             },
-            note = "Songs, artists and albums count every source. Plays, time and top lists count this phone: servers only keep totals, which are under All time.",
+            note = v.totalsOnly.takeIf { it.isNotEmpty() }?.let {
+                "${names(it)} only ${if (it.size == 1) "shares" else "share"} totals, so ${if (it.size == 1) "its" else "their"} plays from other players are only under All time."
+            },
         )
     }
-    ranked("Top artists", p.artists, onPlay, onOpen)
-    ranked("Top songs", p.songs, onPlay, onOpen)
-    ranked("Top albums", p.albums, onPlay, onOpen)
-    if (p.genres.isNotEmpty()) item { BarList("Top genres", p.genres.take(SHOWN).map { Bar(it.name, it.plays) }) }
-    phoneCharts(p, allTime = false)
+    signIn(v.needsSignIn, onSignIn)
+    ranked("Top artists", a.topArtists, onPlay, onOpen)
+    ranked("Top songs", a.topSongs, onPlay, onOpen)
+    ranked("Top albums", a.topAlbums, onPlay, onOpen)
+    if (a.topGenres.isNotEmpty()) item { BarList("Top genres", a.topGenres.take(SHOWN).map { Bar(it.name, it.plays) }) }
+    ranked("Recently played", a.recent, onPlay, onOpen, showPlays = false)
+    charts(v, allTime = false)
 }
 
-private fun LazyListScope.phoneCharts(p: PhoneStats, allTime: Boolean) {
-    if (p.plays == 0L) return
-    if (allTime) item { SectionTitle("On this phone") }
-    if (p.timeline.count { it.value > 0 } >= if (allTime) 2 else 1) item { ColumnChart(if (allTime) "Plays per month" else "Plays over time", p.timeline) }
-    item { ColumnChart("Days of the week", p.days.byWeekday) }
-    item { ColumnChart("Time of day", (0 until 24).map { h -> Bar("${h}h", p.byHour[h] ?: 0) }, every = 6) }
+private fun LazyListScope.signIn(sources: List<ListeningHistory.Source>, onSignIn: (String, String) -> Unit) {
+    if (sources.isEmpty()) return
+    item {
+        Card(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        ) {
+            Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+                Text(
+                    "Plays from your other players on ${names(sources.map { it.name })} aren't counted yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    sources.forEach { s ->
+                        TextButton(onClick = { onSignIn(s.type ?: "navidrome", s.key) }) {
+                            Text(if (sources.size == 1) "Sign in" else "Sign in to ${s.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.charts(v: StatsView, allTime: Boolean) {
+    val c = v.charts
+    if (c.plays == 0L) return
+    if (allTime) item { SectionTitle(if (v.fromServers) "When you listen" else "On this phone") }
+    if (c.timeline.count { it.value > 0 } >= if (allTime) 2 else 1) item { ColumnChart(if (allTime) "Plays per month" else "Plays over time", c.timeline) }
+    item { ColumnChart("Days of the week", c.days.byWeekday) }
+    item { ColumnChart("Time of day", (0 until 24).map { h -> Bar("${h}h", c.byHour[h] ?: 0) }, every = 6) }
     if (allTime) {
         item {
             val facts = buildList {
-                p.firstPlay?.let { add("Listening since ${date(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate())}") }
-                add("${count(p.days.activeDays.toLong(), "day")} with music")
-                if (p.days.longestStreak > 0) add("Longest streak: ${count(p.days.longestStreak.toLong(), "day")}")
-                if (p.days.currentStreak > 0) add("Current streak: ${count(p.days.currentStreak.toLong(), "day")}")
-                p.days.bestDay?.let { (day, plays) -> add("Busiest day: ${date(LocalDate.ofEpochDay(day))}, ${count(plays, "play")}") }
+                c.first?.let { add("First dated play: ${date(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate())}") }
+                add("${count(c.days.activeDays.toLong(), "day")} with music")
+                if (c.days.longestStreak > 0) add("Longest streak: ${count(c.days.longestStreak.toLong(), "day")}")
+                if (c.days.currentStreak > 0) add("Current streak: ${count(c.days.currentStreak.toLong(), "day")}")
+                c.days.bestDay?.let { (day, plays) -> add("Busiest day: ${date(LocalDate.ofEpochDay(day))}, ${count(plays, "play")}") }
             }
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 facts.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }

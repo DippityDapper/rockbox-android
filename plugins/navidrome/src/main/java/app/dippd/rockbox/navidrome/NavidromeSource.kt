@@ -3,7 +3,10 @@ package app.dippd.rockbox.navidrome
 import android.content.Context
 import android.net.ConnectivityManager
 import app.dippd.rockbox.navidrome.api.Artist
+import app.dippd.rockbox.navidrome.api.HistoryResult
+import app.dippd.rockbox.navidrome.api.NavidromeHistory
 import app.dippd.rockbox.navidrome.api.NowPlayingEntry
+import app.dippd.rockbox.navidrome.api.ScrobbleOut
 import app.dippd.rockbox.navidrome.api.Share
 import app.dippd.rockbox.navidrome.api.SubsonicApi
 import app.dippd.rockbox.navidrome.api.SubsonicAuthInterceptor
@@ -23,6 +26,8 @@ import app.dippd.rockbox.sdk.LibrarySource
 import app.dippd.rockbox.sdk.NotFoundException
 import app.dippd.rockbox.sdk.Page
 import app.dippd.rockbox.sdk.PageOf
+import app.dippd.rockbox.sdk.PlayHistory
+import app.dippd.rockbox.sdk.PlayRecord
 import app.dippd.rockbox.sdk.PlaylistEdit
 import app.dippd.rockbox.sdk.PluginContext
 import app.dippd.rockbox.sdk.Quality
@@ -37,6 +42,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -301,13 +308,97 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
 
     suspend fun nowPlaying(connection: String): List<NowPlayingEntry> = call(connection) { repo(connection).nowPlaying() }
 
-    override suspend fun statsSnapshot(connection: String): List<Track> {
+    private fun snapshotFor(connection: String): LibrarySnapshot {
         val client = client(connection)
-        val snapshot = snapshots.getOrPut(connection) {
+        return snapshots.getOrPut(connection) {
             LibrarySnapshot(ctx.filesDir, client.repo, connection, client.profile, metered = { isMetered() })
         }
+    }
+
+    override suspend fun statsSnapshot(connection: String): List<Track> {
+        val snapshot = snapshotFor(connection)
         sweepOnce(connection)
         return snapshot.get()?.songs?.map { it.toTrack(connection) }.orEmpty()
+    }
+
+    private val historyAvailable = ConcurrentHashMap<String, Boolean>()
+    val historyChanged = MutableStateFlow(0)
+
+    private fun baseUrl(connection: String): String? = (ctx.connections.get(connection)?.config?.get("url") as? JsonPrimitive)?.content
+
+    fun hasHistorySession(connection: String): Boolean = ctx.connections.secrets(connection)[SESSION] != null
+
+    suspend fun historyAvailable(connection: String): Boolean? {
+        historyAvailable[connection]?.let { return it }
+        val url = baseUrl(connection) ?: return false
+        return NavidromeHistory(ctx.okHttp).available(url)?.also { historyAvailable[connection] = it }
+    }
+
+    override suspend fun playHistory(connection: String, fromMs: Long, toMs: Long): PlayHistory {
+        val url = baseUrl(connection) ?: return PlayHistory.Unsupported
+        val session = ctx.connections.secrets(connection)[SESSION]
+            ?: return if (historyAvailable(connection) == true) PlayHistory.NeedsSignIn else PlayHistory.Unsupported
+        return when (val r = NavidromeHistory(ctx.okHttp).fetch(url, session, fromMs / 1000, toMs / 1000)) {
+            is HistoryResult.Ok -> {
+                historyAvailable[connection] = true
+                if (r.session != session && sessionStale(connection)) saveSession(connection, r.session)
+                PlayHistory.Plays(playsFor(connection, r.scrobbles))
+            }
+            HistoryResult.Rejected -> {
+                historyAvailable[connection] = true
+                saveSession(connection, null)
+                PlayHistory.NeedsSignIn
+            }
+            HistoryResult.Missing -> {
+                historyAvailable[connection] = false
+                PlayHistory.Unsupported
+            }
+        }
+    }
+
+    suspend fun keepHistorySession(connection: String) {
+        val url = baseUrl(connection) ?: return
+        val session = ctx.connections.secrets(connection)[SESSION] ?: return
+        val now = System.currentTimeMillis() / 1000
+        when (val r = NavidromeHistory(ctx.okHttp).fetch(url, session, now, now)) {
+            is HistoryResult.Ok -> if (r.session != session && sessionStale(connection)) saveSession(connection, r.session)
+            HistoryResult.Rejected -> saveSession(connection, null)
+            HistoryResult.Missing -> historyAvailable[connection] = false
+        }
+    }
+
+    private fun sessionStale(connection: String): Boolean {
+        val at = ctx.connections.secrets(connection)[SESSION_AT]?.toLongOrNull() ?: 0L
+        return System.currentTimeMillis() - at > SESSION_REFRESH_MS
+    }
+
+    private suspend fun saveSession(connection: String, session: String?) {
+        val current = ctx.connections.secrets(connection)
+        if (current.isEmpty()) return
+        val next = if (session == null) current - SESSION - SESSION_AT else current + sessionSecrets(session)
+        if (next != current) ctx.connections.setSecrets(connection, next)
+        historyChanged.update { it + 1 }
+    }
+
+    private suspend fun playsFor(connection: String, scrobbles: List<ScrobbleOut>): List<PlayRecord> {
+        if (scrobbles.isEmpty()) return emptyList()
+        val known = snapshotFor(connection).get()?.songs?.associateBy { it.id }.orEmpty()
+        val missing = scrobbles.map { it.mediaFileId }.distinct().filter { it !in known }.take(MISSING_LOOKUPS)
+        val fetched = HashMap<String, Track>()
+        for (id in missing) {
+            try {
+                fetched[id] = repo(connection).song(id).toTrack(connection)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                continue
+            }
+        }
+        val tracks = HashMap<String, Track>()
+        return scrobbles.mapNotNull { s ->
+            val track = tracks[s.mediaFileId] ?: (known[s.mediaFileId]?.toTrack(connection) ?: fetched[s.mediaFileId])?.also { tracks[s.mediaFileId] = it }
+            track?.let { PlayRecord(it, s.submissionTime * 1000, true) }
+        }
     }
 
     private fun sweepOnce(current: String) {
@@ -323,6 +414,12 @@ class NavidromeSource(private val ctx: PluginContext) : LibrarySource {
     }
 
     companion object {
+        const val SESSION = "session"
+        const val SESSION_AT = "session_at"
+        private const val SESSION_REFRESH_MS = 6 * 3_600_000L
+
+        fun sessionSecrets(session: String): Map<String, String> = mapOf(SESSION to session, SESSION_AT to System.currentTimeMillis().toString())
+        private const val MISSING_LOOKUPS = 50
         private const val ARTISTS_MAX_AGE_MS = 10 * 60_000L
         private const val EXTRA_TIMEOUT_MS = 3_000L
 

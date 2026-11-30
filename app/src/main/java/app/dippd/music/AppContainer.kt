@@ -283,5 +283,8 @@ class AppContainer(val app: Application) {
         appScope.launch {
             connections.signedIn.collect { library.signedIn(it) }
         }
+        appScope.launch {
+            connections.saved.collect { listeningHistory.invalidate() }
+        }
     }
 }

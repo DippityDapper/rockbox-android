@@ -2,6 +2,7 @@ package app.dippd.music.library
 
 import app.dippd.rockbox.sdk.ItemId
 import app.dippd.rockbox.sdk.Kind
+import app.dippd.rockbox.sdk.PlayRecord
 import app.dippd.rockbox.sdk.Ref
 import app.dippd.rockbox.sdk.Track
 import app.dippd.rockbox.sdk.TrackStats
@@ -9,6 +10,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 class ListeningStatsTest {
     private val now = 1_800_000_000_000L
@@ -122,5 +125,41 @@ class ListeningStatsTest {
         val monthly = ListeningStats.timeline(mapOf(yearStart + 40 to 5L), yearStart, LocalDate.of(2026, 11, 30).toEpochDay())
         assertEquals(11, monthly.size)
         assertEquals(5L, monthly[1].value)
+    }
+
+    @Test
+    fun `plays with dates become period stats`() {
+        val a1 = library[0]
+        val b1 = library[2]
+        val hour = 3_600_000L
+        val start = LocalDate.of(2026, 11, 2).toEpochDay() * day
+        val plays = listOf(PlayRecord(a1, start + 9 * hour, true), PlayRecord(a1, start + 10 * hour, true), PlayRecord(b1, start + day + 21 * hour, true))
+        val a = ListeningStats.activity(plays, ZoneOffset.UTC, start + 2 * day)
+        assertEquals(3L, a.stats.plays)
+        assertEquals(listOf("a1" to 2L, "b1" to 1L), a.stats.topSongs.map { it.name to it.plays })
+        assertEquals(listOf("Alpha" to 2L, "Beta" to 1L), a.stats.topArtists.map { it.name to it.plays })
+        assertEquals(listOf("b1", "a1"), a.stats.recent.map { it.name })
+        assertEquals(mapOf(start / day to 2L, start / day + 1 to 1L), a.perDay)
+        assertEquals(mapOf(9 to 1L, 10 to 1L, 21 to 1L), a.byHour)
+        assertEquals(start + 9 * hour, a.first)
+        assertEquals(1, ListeningStats.activity(plays, ZoneOffset.ofHours(-11), start).byHour.keys.count { it == 22 })
+    }
+
+    @Test
+    fun `songs played in a period combine dated plays and last played dates`() {
+        val a1 = library[0]
+        val a = ListeningStats.activity(listOf(PlayRecord(a1, now - day, true)), ZoneOffset.UTC, now)
+        val since = ListeningStats.playedSince(a.tracks + library, now - 3 * day)
+        assertEquals(PlayedSince(songs = 2, artists = 1, albums = 1), since)
+    }
+
+    @Test
+    fun `days follow the clock change`() {
+        val zone = ZoneId.of("America/New_York")
+        val track = library[0]
+        val justAfterMidnight = LocalDate.of(2026, 11, 1).atStartOfDay(zone).plusMinutes(30).toInstant().toEpochMilli()
+        val a = ListeningStats.activity(listOf(PlayRecord(track, justAfterMidnight, true)), zone, justAfterMidnight)
+        assertEquals(setOf(LocalDate.of(2026, 11, 1).toEpochDay()), a.perDay.keys)
+        assertEquals(setOf(0), a.byHour.keys)
     }
 }

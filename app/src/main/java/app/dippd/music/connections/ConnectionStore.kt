@@ -51,6 +51,13 @@ class ConnectionStore(private val context: Context) {
         _signedIn.tryEmit(id)
     }
 
+    private val _saved = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val saved: SharedFlow<String> = _saved.asSharedFlow()
+
+    fun markSaved(id: String) {
+        _saved.tryEmit(id)
+    }
+
     fun get(id: String): Connection? = state.value.connections.firstOrNull { it.id == id }
 
     fun linkedTo(id: String, type: String): Connection? = state.value.connections.firstOrNull { it.linkedTo == id && it.type == type }
@@ -142,6 +149,7 @@ class PluginConnections(
         if (draft.secrets.isNotEmpty()) setSecrets(connection.id, draft.secrets)
         store.upsert(connection, activate = draft.linkedTo == null)
         store.markSignedIn(connection.id)
+        store.markSaved(connection.id)
         return connection
     }
 

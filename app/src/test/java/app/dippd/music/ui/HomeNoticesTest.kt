@@ -104,4 +104,13 @@ class HomeNoticesTest {
         val hidden = HomeNotices.compute(listOf(navidrome, a, b), types, listOf(nd), nd, emptySet(), emptyList(), safeMode = false, welcome = false, dismissed = setOf("untrusted-p"))
         assertEquals(emptyList<Any>(), hidden)
     }
+
+    @Test
+    fun `plugin reminders can be put off`() {
+        val reminder = Notice("history-c1", "Sign in to Home server again.", NoticeAction.SignIn("c1"))
+        val notices = compute(fromPlugins = listOf("navidrome" to reminder))
+        assertEquals(listOf(NoticeTarget.Dismiss("plugin-navidrome-history-c1"), NoticeTarget.Setup("navidrome", "c1")), notices.single().buttons.map { it.target })
+        val hidden = HomeNotices.compute(listOf(navidrome, quarry), types, listOf(nd, q), nd, emptySet(), listOf("navidrome" to reminder), safeMode = false, welcome = false, dismissed = setOf("plugin-navidrome-history-c1"))
+        assertEquals(emptyList<Any>(), hidden)
+    }
 }

@@ -25,7 +25,7 @@ class SubsonicException(val code: Int, override val message: String) : Exception
 
 class ApiException(val status: Int, val code: String, override val message: String) : Exception(message)
 
-data class NavidromeLogin(val credentials: SubsonicCredentials, val isAdmin: Boolean)
+data class NavidromeLogin(val credentials: SubsonicCredentials, val isAdmin: Boolean, val session: String? = null)
 
 fun normalizeBaseUrl(url: String): String = url.trim().trimEnd('/') + "/"
 

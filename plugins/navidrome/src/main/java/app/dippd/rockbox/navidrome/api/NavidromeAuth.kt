@@ -17,6 +17,7 @@ data class NavidromeLoginResponse(
     val isAdmin: Boolean = false,
     val subsonicSalt: String? = null,
     val subsonicToken: String? = null,
+    val token: String? = null,
 )
 
 interface NavidromeAuthApi {
@@ -42,6 +43,6 @@ class NavidromeAuth(private val client: OkHttpClient) {
         }
         val salt = res.subsonicSalt ?: return null
         val token = res.subsonicToken ?: return null
-        return NavidromeLogin(SubsonicCredentials(res.username ?: username, salt, token), res.isAdmin)
+        return NavidromeLogin(SubsonicCredentials(res.username ?: username, salt, token), res.isAdmin, res.token?.takeIf { it.isNotBlank() })
     }
 }

@@ -2,6 +2,8 @@
 
 A free, open-source music player for Android. GPL-3.0. No subscription, no ads, no tracking.
 
+> **AI disclosure:** Most of the code in this repository was written by AI coding agents, working from my direction.
+
 On its own, Rockbox plays the music on your phone. **Plugins** add the rest:
 
 - streaming from your own server;
